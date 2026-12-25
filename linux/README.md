@@ -31,7 +31,24 @@ Changes show at once:
     lyric-captions set size 50
     lyric-captions set y 0.1            # 0 is the top, 1 is the bottom
     lyric-captions set highlight "#00E5FF"
+    lyric-captions font MyFont.ttf      # your own font file, only for this app
+    lyric-captions background photo.jpg # your own picture; or a colour such as "#1B2A6B", or none
+    lyric-captions set picture_y 0.3    # which part of a big picture shows: 0 is the top, 1 the bottom
+    lyric-captions set border 4         # pixels; also border_colour and corners
+    lyric-captions set panel_width 0.5  # half of the screen; 0 fits the words
     lyric-captions settings             # everything you can change
+
+### Island at the top
+
+    lyric-captions set island on        # small lyrics at the top, with moving bars, the song and its time
+    lyric-captions set island_size 18   # 10 to 40
+    lyric-captions set island_top 34    # lower, if it covers your desktop's top bar
+    lyric-captions set island off       # back to the floating line
+
+Clicks go through it. The bars move while music plays, but do not follow the sound. Position, background and border are for the floating line only.
+
+### Pictures and fonts
+A picture is cut to fit, never stretched. JPEG needs the gdk-pixbuf library, which most desktops have; PNG always works.
 
 ## Translation
 Linux has no built-in translator. Install [Ollama](https://ollama.com) and one model; the app finds it. It runs on your computer. Without it, lyrics still work.

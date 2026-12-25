@@ -1,5 +1,5 @@
 """Asks the X server about the caption window: is it shown, is it on top, and do clicks go through it?"""
-import ctypes as C
+import ctypes as C, sys
 U, I = C.c_ulong, C.c_int
 x = C.CDLL("libX11.so.6"); x.XOpenDisplay.restype = C.c_void_p; x.XDefaultRootWindow.restype = U
 d = C.c_void_p(x.XOpenDisplay(None)); root = U(x.XDefaultRootWindow(d))
@@ -8,6 +8,9 @@ x.XQueryTree(d, root, C.byref(a), C.byref(b), C.byref(kids), C.byref(n))
 for i in range(n.value):
     w, name = U(kids[i]), C.c_char_p(); x.XFetchName(d, w, C.byref(name))
     if name.value != b"Lyric Captions": continue
+    if "shown" in sys.argv:
+        info = (C.c_int * 64)(); x.XGetWindowAttributes(d, w, info)
+        if info[23] == 0: continue  # map_state
     g = [I(), I(), C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()]
     x.XGetGeometry(d, w, C.byref(a), *[C.byref(v) for v in g])
     left, top, width, height = [v.value for v in g[:4]]

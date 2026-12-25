@@ -31,7 +31,7 @@ Xvfb "$DISPLAY" -screen 0 1600x900x24 >/dev/null 2>&1 & started+=($!)
 dbus-daemon --session --print-address=1 --nofork > bus 2>/dev/null & started+=($!)
 sleep 1.5; export DBUS_SESSION_BUS_ADDRESS="$(head -1 bus)"
 python3 "$here/services.py" & started+=($!)
-python3 "$here/player.py" 60 > player.log & started+=($!)
+python3 "$here/player.py" 100 > player.log & started+=($!)
 sleep 1; "$app" > app.log 2>&1 & pid=$!; started+=($pid); sleep 4
 has "finds the song and its lyrics" "$("$app" status)" "Mangoes · Band: lyrics found"
 has "is over every window and lets clicks through" "$(python3 "$here/window.py")" "top click-through"
@@ -42,6 +42,9 @@ python3 "$here/keys.py" Caps_Lock; python3 "$here/keys.py" Control_L Alt_L p; sl
 has "Ctrl+Alt+P pauses, with Caps Lock on" "$(cat player.log)" PlayPause; "$app" play-pause >/dev/null
 low=$(python3 "$here/window.py"); "$app" set y 0.2 >/dev/null; sleep 1; high=$(python3 "$here/window.py")
 check "a changed position shows at once" "$([ "${high##*y=}" -lt "${low##*y=}" ] && echo higher)" higher
+"$app" set island on >/dev/null; sleep 1; has "the island opens at the top edge" "$(python3 "$here/window.py" shown)" "top click-through y=0"
+"$app" play-pause >/dev/null; sleep 11.5; check "and goes away 10 seconds after a pause" "$(python3 "$here/window.py" shown)" ""
+"$app" play-pause >/dev/null; "$app" set island off >/dev/null
 "$app" next >/dev/null; sleep 3; has "finds lyrics online" "$("$app" status)" "Real <b>& co · Net Band: lyrics found"
 echo '{broken' > "$HOME/.config/lyric-captions/config.json"; sleep 1; has "survives a broken settings file" "$("$app" status)" "lyrics found"
 stranger=$(python3 - <<'PY'
@@ -51,6 +54,8 @@ s.sendall(b"GET / HTTP/1.1\r\nHost: x\r\nOrigin: https://example.com\r\nUpgrade:
 print(s.recv(100).split(b"\r\n")[0].decode())
 PY
 ); has "a web page cannot connect" "$stranger" 403
+
+python3 "$here/panel.py" "$app" || failed=1
 
 echo "--- uninstall"
 sh -s uninstall < "$repo/install.sh" > un.log 2>&1; check "uninstalls" $? 0; sleep 1

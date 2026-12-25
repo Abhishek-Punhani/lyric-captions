@@ -5,24 +5,32 @@ Needs only Python 3.9+ and libraries that every Linux desktop has (X11 or XWayla
 It follows Spotify's Linux app, or the web player through the Chrome extension in ../extension.
 Lyrics come from lrclib.net. MIT License.
 """
-import base64, ctypes as C, difflib, hashlib, json, os, re, signal, socket, struct, subprocess, sys, threading, time, unicodedata
+import base64, ctypes as C, difflib, hashlib, json, math, os, re, shutil, signal, socket, struct, subprocess, sys, threading, time, unicodedata
 import urllib.error, urllib.parse, urllib.request
 from bisect import bisect_right
 from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
 ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
 HOME = os.path.expanduser("~")
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "lyric-captions", "config.json")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "lyric-captions")
-OWN = os.path.join(os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", "lyric-captions", "lyrics")
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", "lyric-captions")
+OWN, FONTS, PICTURES = (os.path.join(DATA, n) for n in ("lyrics", "fonts", "pictures"))
 CONTROL = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or CACHE, "lyric-captions.sock")
 
 DEFAULTS = {
     "font": "Sans", "size": 40, "bold": True, "capitals": False,
-    "text": "#FFFFFF", "highlight": "#FFD84D", "outline": "#000000", "outline_width": 3, "background": 0.0,
+    "text": "#FFFFFF", "highlight": "#FFD84D", "outline": "#000000", "outline_width": 3,
+    "background": 0.0, "background_colour": "#000000",  # Strength from 0 (none) to 1.
+    "background_picture": "",           # Set it with: lyric-captions background FILE
+    "picture_strength": 1.0, "picture_x": 0.5, "picture_y": 0.5,  # Which part shows when it is bigger than the panel.
+    "panel_width": 0.0,                 # Share of the screen. 0 fits the words.
+    "border": 0, "border_colour": "#FFFFFF", "corners": 10,  # Pixels
     "x": 0.5, "y": 0.9,                 # 0 is left or top, 1 is right or bottom.
+    "island": False, "island_size": 15,  # Small lyrics in a black island at the top, with the song and its time.
+    "island_top": 0,                    # Pixels below the top edge, for example to clear a desktop's top bar.
     "early": 0.15,                      # Seconds. More shows lines sooner.
     "animation": "highlight",           # highlight, fade or none
     "show": True, "english_letters": True, "online": True,
@@ -62,7 +70,8 @@ class Settings:
 
 def clean_settings(saved):
     out = dict(DEFAULTS)
-    limits = {"size": (12, 160), "outline_width": (0, 12), "background": (0, 1), "x": (0, 1), "y": (0.02, 0.98), "early": (-5, 5), "translation_size": (0.3, 1)}
+    limits = {"size": (12, 160), "outline_width": (0, 12), "background": (0, 1), "x": (0, 1), "y": (0.02, 0.98), "early": (-5, 5), "translation_size": (0.3, 1),
+              "picture_strength": (0.05, 1), "picture_x": (0, 1), "picture_y": (0, 1), "panel_width": (0, 1), "border": (0, 20), "corners": (0, 60), "island_size": (10, 40), "island_top": (0, 400)}
     for k, d in DEFAULTS.items():
         v = saved.get(k, d)
         if k in limits:
@@ -73,6 +82,11 @@ def clean_settings(saved):
         elif type(v) is type(d):
             if isinstance(d, str) and d.startswith("#") and not re.fullmatch(r"#[0-9a-fA-F]{6}", v): continue
             out[k] = v
+    out["border"], out["corners"] = round(out["border"]), round(out["corners"])
+    if "/" in out["background_picture"] or out["background_picture"].startswith("."): out["background_picture"] = ""
+    # A picture needs a steady panel. One that followed the words would jump with every line.
+    if out["background_picture"] and not out["panel_width"]: out["panel_width"] = 0.6
+    if out["panel_width"]: out["panel_width"] = max(0.2, out["panel_width"])
     if out["animation"] not in ("highlight", "fade", "none"): out["animation"] = "highlight"
     return out
 
@@ -483,9 +497,11 @@ class SpotifyApp:
 
 # ---------------------------------------------------------------- drawing
 
-def lib(name, table):
+def lib(name, table, needed=True):
     try: l = C.CDLL(name)
-    except OSError: sys.exit(f"Missing system library {name}. See the guide for the package to install.")
+    except OSError:
+        if not needed: raise
+        sys.exit(f"Missing system library {name}. See the guide for the package to install.")
     for f, (r, a) in table.items(): fn = getattr(l, f); fn.restype, fn.argtypes = r, a
     return l
 
@@ -504,6 +520,17 @@ class KeyEvent(C.Structure):
 class Event(C.Union): _fields_ = [("type", I), ("key", KeyEvent), ("pad", c_long * 24)]
 ERROR = C.CFUNCTYPE(I, P, P)
 
+def clock_text(second, duration):
+    """"1:23 / 3:35". Hour-long recordings show only the time reached, because both would not fit."""
+    t = lambda v: f"{v // 3600}:{v // 60 % 60:02}:{v % 60:02}" if v >= 3600 else f"{v // 60}:{v % 60:02}"
+    second, duration = int(max(0, second)), int(duration)
+    return f"{t(min(second, duration))} / {t(duration)}" if 0 < duration < 3600 else t(second)
+
+def crop(iw, ih, bw, bh, fx, fy):
+    """(scale, x, y): how to place a picture so that it fills a box without stretching. The rest is cut off."""
+    k = max(bw / iw, bh / ih)
+    return k, -(iw * k - bw) * fx, -(ih * k - bh) * fy
+
 class Screen:
     """An always-on-top window that lets every click through. It uses X11, which Wayland desktops
     also run (XWayland), because Wayland itself does not let an app place a window on top."""
@@ -516,10 +543,12 @@ class Screen:
         self.rr = lib("libXrandr.so.2", {"XRRGetMonitors": (C.POINTER(Monitor), [P, L, I, P]), "XRRFreeMonitors": (None, [P])})
         self.c = lib("libcairo.so.2", {"cairo_xlib_surface_create": (P, [P, L, P, I, I]), "cairo_xlib_surface_set_size": (None, [P, I, I]), "cairo_create": (P, [P]), "cairo_destroy": (None, [P]), "cairo_set_operator": (None, [P, I]),
             "cairo_paint": (None, [P]), "cairo_paint_with_alpha": (None, [P, D]), "cairo_set_source_rgba": (None, [P, D, D, D, D]), "cairo_move_to": (None, [P, D, D]), "cairo_set_line_width": (None, [P, D]), "cairo_set_line_join": (None, [P, I]), "cairo_stroke": (None, [P]), "cairo_fill": (None, [P]),
+            "cairo_pattern_set_extend": (None, [P, I]), "cairo_get_source": (P, [P]), "cairo_arc": (None, [P, D, D, D, D, D]), "cairo_close_path": (None, [P]), "cairo_new_sub_path": (None, [P]), "cairo_set_fill_rule": (None, [P, I]), "cairo_clip": (None, [P]), "cairo_save": (None, [P]), "cairo_restore": (None, [P]), "cairo_translate": (None, [P, D, D]), "cairo_scale": (None, [P, D, D]),
+            "cairo_set_source_surface": (None, [P, P, D, D]), "cairo_image_surface_create_from_png": (P, [c_char_p]), "cairo_surface_status": (I, [P]), "cairo_surface_destroy": (None, [P]), "cairo_image_surface_get_width": (I, [P]), "cairo_image_surface_get_height": (I, [P]),
             "cairo_rectangle": (None, [P, D, D, D, D]), "cairo_new_path": (None, [P]), "cairo_push_group": (None, [P]), "cairo_pop_group_to_source": (None, [P]), "cairo_surface_flush": (None, [P]), "cairo_surface_write_to_png": (I, [P, c_char_p]), "cairo_get_target": (P, [P]), "cairo_get_group_target": (P, [P])})
         self.p = lib("libpango-1.0.so.0", {"pango_layout_set_text": (None, [P, c_char_p, I]), "pango_layout_set_markup": (None, [P, c_char_p, I]), "pango_layout_set_attributes": (None, [P, P]), "pango_layout_set_font_description": (None, [P, P]), "pango_layout_get_pixel_size": (None, [P, P, P]), "pango_layout_set_single_paragraph_mode": (None, [P, I]),
             "pango_layout_set_width": (None, [P, I]), "pango_layout_set_ellipsize": (None, [P, I]), "pango_font_description_from_string": (P, [c_char_p]), "pango_font_description_set_absolute_size": (None, [P, D]), "pango_font_description_free": (None, [P])})
-        self.pc = lib("libpangocairo-1.0.so.0", {"pango_cairo_create_layout": (P, [P]), "pango_cairo_layout_path": (None, [P, P]), "pango_cairo_show_layout": (None, [P, P])})
+        self.pc = lib("libpangocairo-1.0.so.0", {"pango_cairo_create_layout": (P, [P]), "pango_cairo_layout_path": (None, [P, P]), "pango_cairo_show_layout": (None, [P, P]), "pango_cairo_font_map_get_default": (P, [])})
         self.unref = lib("libgobject-2.0.so.0", {"g_object_unref": (None, [P])}).g_object_unref
         x = self.x
         self.d = x.XOpenDisplay(None)
@@ -537,6 +566,27 @@ class Screen:
         empty = self.fix.XFixesCreateRegion(self.d, None, 0)  # An empty input area: clicks go to the window below.
         self.fix.XFixesSetWindowShapeRegion(self.d, self.w, 2, 0, 0, empty); self.fix.XFixesDestroyRegion(self.d, empty)
         self.surface, self.box, self.shown, self.grabbed = self.c.cairo_xlib_surface_create(self.d, self.w, v.visual, 10, 10), None, False, []
+        self.picture_name, self.picture = "", None
+        self.load_fonts()
+
+    def load_fonts(self):
+        """Fonts the user added. Only this app sees them; nothing is installed on the computer."""
+        try:
+            files = sorted(os.listdir(FONTS))
+            fc = lib("libfontconfig.so.1", {"FcConfigAppFontClear": (None, [P]), "FcConfigAppFontAddFile": (I, [P, c_char_p])}, needed=False)
+            fc.FcConfigAppFontClear(None)
+            for f in files: fc.FcConfigAppFontAddFile(None, os.path.join(FONTS, f).encode())
+            lib("libpangoft2-1.0.so.0", {"pango_fc_font_map_config_changed": (None, [P])}, needed=False).pango_fc_font_map_config_changed(self.pc.pango_cairo_font_map_get_default())
+        except (OSError, AttributeError): pass
+
+    def load_picture(self, name):
+        if name == self.picture_name: return
+        if self.picture: self.c.cairo_surface_destroy(self.picture)
+        self.picture_name, self.picture = name, None
+        if not name: return
+        p = self.c.cairo_image_surface_create_from_png(os.path.join(PICTURES, name).encode())
+        if self.c.cairo_surface_status(p) == 0: self.picture = p
+        else: self.c.cairo_surface_destroy(p); print("The background picture could not be read.", file=sys.stderr)
 
     def is_see_through(self): return bool(self.x.XGetSelectionOwner(self.d, self.x.XInternAtom(self.d, b"_NET_WM_CM_S%d" % self.number, 0)))
 
@@ -556,23 +606,80 @@ class Screen:
     def draw(self, s, words, sung, meaning, alpha, room):
         """`words` on one row with the first `sung` highlighted, and `meaning` below."""
         mx, my, mw, mh = self.monitor()
-        h = int(s.size * (1.7 + (1.6 * s.translation_size if room else 0)) + s.outline_width * 4 + 16)
+        self.load_picture(s.background_picture)
+        panel, b, pad = bool(s.background or s.border or self.picture), s.border, 14
+        fixed = min(round(mw * s.panel_width), mw - 16) if panel and s.panel_width else 0
+        limit = fixed - 2 * (b + pad) if fixed else mw * 0.94 - (2 * (b + pad) if panel else 0)
+        small = max(12, s.size * s.translation_size)
+        # Measure first: fonts differ a lot in height, and nothing may be cut off.
+        c, cr = self.c, self.c.cairo_create(self.surface)
+        text = [w.upper() if s.capitals else w for w in words]
+        rows = [(*self.layout(cr, s, text, s.size, limit), text, sung if s.animation == "highlight" else 0, s.size, s.text)]
+        if meaning: rows.append((*self.layout(cr, s, meaning.split(), small, limit), meaning.split(), 0, small, s.translation_colour))
+        probe = lambda size: self.unref_after(self.layout(cr, s, ["Ag"], size, limit))
+        first = max(rows[0][2], probe(s.size)) if fixed else rows[0][2]
+        second = max(rows[1][2] if meaning else 0, probe(small)) if (room and (fixed or not panel)) or meaning else 0
+        c.cairo_destroy(cr)
+        edge = b + 4 if panel else 0
+        above = s.outline_width * 2 + 6 + edge  # From the window's top to the words.
+        h = round(above + first + (second + 2 if second else 0) + edge + s.outline_width * 2 + 6)
         # `y` is the middle of the lyric line. Keep all of it on the screen.
-        top = int(min(max(mh * s.y - s.size * 0.85 - s.outline_width - 6, 0), mh - h))
+        top = int(min(max(mh * s.y - above - first / 2, 0), max(0, mh - h)))
         box = (mx, my + top, mw, h)
         if box != self.box:
             self.x.XMoveResizeWindow(self.d, self.w, *box); self.c.cairo_xlib_surface_set_size(self.surface, mw, h); self.box = box
         if not self.shown: self.x.XMapRaised(self.d, self.w); self.shown = True
         else: self.x.XRaiseWindow(self.d, self.w)
-        c, cr = self.c, self.c.cairo_create(self.surface)
+        cr = c.cairo_create(self.surface)
         c.cairo_push_group(cr)  # Draw off screen first, so the window never flickers.
-        text = [w.upper() if s.capitals else w for w in words]
-        below = self.text(cr, s, text, sung if s.animation == "highlight" else 0, s.size, s.text, mw, s.outline_width * 2 + 6)
-        if meaning: self.text(cr, s, meaning.split(), 0, max(12, s.size * s.translation_size), s.translation_colour, mw, below + 2)
+        whole = fixed or max(r[1] for r in rows) + (2 * (b + pad) if panel else 0)
+        left = round(min(max(mw * s.x - whole / 2, 8), max(8, mw - whole - 8)))
+        if panel: self.paint_panel(cr, s, left, round(above - edge), whole, round(edge * 2 + first + (second + 2 if second else 0)))
+        y = above + (first - rows[0][2]) / 2
+        for layout, w, tall, t, lit, size, colour in rows:
+            self.text(cr, s, layout, left + (whole - w) / 2, y, t, lit, size, colour)
+            y = above + first + 2
         if self.dump: c.cairo_surface_write_to_png(c.cairo_get_group_target(cr), self.dump())
         c.cairo_pop_group_to_source(cr); c.cairo_set_operator(cr, 1); c.cairo_paint_with_alpha(cr, 1.0) if alpha >= 1 else self.faded(cr, alpha)
         c.cairo_destroy(cr); c.cairo_surface_flush(self.surface); self.x.XFlush(self.d)
     dump, stale = None, False
+
+    def draw_island(self, s, song, second, words, sung, meaning, room, beat):
+        """A black shape at the top: moving bars, song, time, and the lyrics in small letters.
+        `words` is None when there is no line; `beat` moves the bars and is None while paused."""
+        c, k, (mx, my, mw, _) = self.c, s.island_size / 15, self.monitor()
+        px = lambda v: round(v * k)
+        w = min(px(420), mw - 16); w -= w % 2
+        bar, limit, small = px(30), w - px(48), max(9, s.island_size * min(max(s.translation_size, 0.6), 0.9))
+        cr = c.cairo_create(self.surface)
+        middle = self.layout(cr, s, [song["title"] + (" · " + song["artist"] if song["artist"] else "")], px(12), w - 2 * px(104), 1)
+        clock = self.layout(cr, s, [clock_text(second, song["duration"])], px(11), px(100), 1)
+        line = self.layout(cr, s, [t.upper() if s.capitals else t for t in words] if words else ["Ag"], s.island_size, limit)
+        first = max(line[2], self.unref_after(self.layout(cr, s, ["Ag"], s.island_size, limit)))
+        below = self.layout(cr, s, meaning.split(), small, limit) if meaning and words else None
+        second_row = max(below[2] if below else 0, self.unref_after(self.layout(cr, s, ["Ag"], small, limit))) if room or below else 0
+        c.cairo_destroy(cr)
+        h = bar + (first + second_row + px(10) if words is not None else 0)
+        box = (mx + (mw - w) // 2, my + round(s.island_top), w, h)
+        if box != self.box:
+            self.x.XMoveResizeWindow(self.d, self.w, *box); c.cairo_xlib_surface_set_size(self.surface, w, h); self.box = box
+        if not self.shown: self.x.XMapRaised(self.d, self.w); self.shown = True
+        else: self.x.XRaiseWindow(self.d, self.w)
+        cr = c.cairo_create(self.surface); c.cairo_push_group(cr)
+        round_by, up = min(px(18), h // 2), 0 if s.island_top else px(40)  # At the edge, the upper corners are out of sight.
+        c.cairo_set_source_rgba(cr, 0, 0, 0, 1); self.rounded(cr, 0, -up, w, h + up, round_by); c.cairo_fill(cr)
+        c.cairo_set_source_rgba(cr, *(int(s.highlight[i:i + 2], 16) / 255 for i in (1, 3, 5)), 1)
+        for i in range(4):
+            tall = px(14) * (0.25 if beat is None else 0.65 + 0.35 * math.sin(beat * (5.7, 7.0, 5.0, 6.3)[i] + i * 1.9))
+            self.rounded(cr, px(16) + i * px(5), bar / 2 - tall / 2, px(3), tall, px(1.5)); c.cairo_fill(cr)
+        self.text(cr, s, middle[0], (w - middle[1]) / 2, (bar - middle[2]) / 2, [], 0, px(12), "#DDDDDD", 0)
+        self.text(cr, s, clock[0], w - px(16) - clock[1], (bar - clock[2]) / 2, [], 0, px(11), "#DDDDDD", 0)
+        if words: self.text(cr, s, line[0], (w - line[1]) / 2, bar + px(2) + (first - line[2]) / 2, [t.upper() if s.capitals else t for t in words], sung if s.animation == "highlight" else 0, s.island_size, s.text, 0)
+        else: self.unref(line[0])
+        if below: self.text(cr, s, below[0], (w - below[1]) / 2, bar + px(2) + first, [], 0, small, s.translation_colour, 0)
+        if self.dump: c.cairo_surface_write_to_png(c.cairo_get_group_target(cr), self.dump())
+        c.cairo_pop_group_to_source(cr); c.cairo_set_operator(cr, 1); c.cairo_paint(cr)
+        c.cairo_destroy(cr); c.cairo_surface_flush(self.surface); self.x.XFlush(self.d)
 
     def faded(self, cr, alpha):
         # Replacing with alpha mixes with the old picture, so clear first and then add.
@@ -581,25 +688,55 @@ class Screen:
         c.cairo_set_operator(cr, 1); c.cairo_paint(cr)
         c.cairo_set_operator(cr, 8); c.cairo_set_source_rgba(cr, 0, 0, 0, alpha); c.cairo_paint(cr)
 
-    def text(self, cr, s, words, sung, size, colour, width, top):
-        c, p = self.c, self.p
+    def rounded(self, cr, x, y, w, h, r):
+        c, r = self.c, max(0, min(r, w / 2, h / 2))
+        if not r: return c.cairo_rectangle(cr, x, y, w, h)
+        c.cairo_new_sub_path(cr)
+        for cx, cy, a in ((x + w - r, y + r, -0.5), (x + w - r, y + h - r, 0), (x + r, y + h - r, 0.5), (x + r, y + r, 1)): c.cairo_arc(cr, cx, cy, r, a * 3.141592653589793, (a + 0.5) * 3.141592653589793)
+        c.cairo_close_path(cr)
+
+    def paint_panel(self, cr, s, x, y, w, h):
+        """A colour or a picture, and a border around it. All edges are whole pixels, so the border stays sharp."""
+        c, b, rgb = self.c, s.border, lambda k: tuple(int(k[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        ix, iy, iw, ih = x + b, y + b, w - 2 * b, h - 2 * b
+        if iw <= 0 or ih <= 0: return
+        c.cairo_save(cr); self.rounded(cr, ix, iy, iw, ih, s.corners - b)
+        if self.picture:  # It stops where the border starts, so the border never hides part of it.
+            k, px, py = crop(c.cairo_image_surface_get_width(self.picture), c.cairo_image_surface_get_height(self.picture), iw, ih, s.picture_x, s.picture_y)
+            c.cairo_clip(cr); c.cairo_translate(cr, ix + px, iy + py); c.cairo_scale(cr, k, k)
+            c.cairo_set_source_surface(cr, self.picture, 0, 0); c.cairo_pattern_set_extend(c.cairo_get_source(cr), 3)  # Clean edges.
+            c.cairo_paint_with_alpha(cr, s.picture_strength)
+        else: c.cairo_set_source_rgba(cr, *rgb(s.background_colour), s.background); c.cairo_fill(cr)
+        c.cairo_restore(cr)
+        if b:
+            c.cairo_save(cr); c.cairo_new_path(cr); c.cairo_set_fill_rule(cr, 1)
+            self.rounded(cr, x, y, w, h, s.corners); self.rounded(cr, ix, iy, iw, ih, s.corners - b)
+            c.cairo_set_source_rgba(cr, *rgb(s.border_colour), 1); c.cairo_fill(cr); c.cairo_restore(cr)
+
+    def unref_after(self, got): self.unref(got[0]); return got[2]
+
+    def layout(self, cr, s, words, size, limit, least=0.45):
+        """(layout, width, height) of one row that is never wider than `limit`. Letters shrink down to `least`."""
+        p = self.p
         layout = self.pc.pango_cairo_create_layout(cr)
         p.pango_layout_set_single_paragraph_mode(layout, 1)
         w, h = I(), I()
-        esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         plain = " ".join(words).encode()
-        for scale in (1, None, 0.45):  # Full size, then as small as needed, then cut with dots.
-            if scale is None: scale = max(0.45, (width * 0.94) / max(w.value, 1) * 0.96)
+        for scale in (1, None, least):  # Full size, then as small as needed, then cut with dots.
+            if scale is None: scale = max(least, limit / max(w.value, 1) * 0.96)
             f = p.pango_font_description_from_string((s.font + (" Bold" if s.bold else "")).encode())
             p.pango_font_description_set_absolute_size(f, size * scale * 1024); p.pango_layout_set_font_description(layout, f); p.pango_font_description_free(f)
             p.pango_layout_set_text(layout, plain, len(plain)); p.pango_layout_get_pixel_size(layout, byref(w), byref(h))
-            if w.value <= width * 0.94: break
+            if w.value <= limit: break
         else:
-            p.pango_layout_set_width(layout, int(width * 0.94) * 1024); p.pango_layout_set_ellipsize(layout, 3); p.pango_layout_get_pixel_size(layout, byref(w), byref(h))
-        x = min(max(width * s.x - w.value / 2, 8), max(8, width - w.value - 8))
+            p.pango_layout_set_width(layout, int(limit) * 1024); p.pango_layout_set_ellipsize(layout, 3); p.pango_layout_get_pixel_size(layout, byref(w), byref(h))
+        return layout, w.value, h.value
+
+    def text(self, cr, s, layout, x, top, words, sung, size, colour, edge=None):
+        c, p = self.c, self.p
+        esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         rgb = lambda k: tuple(int(k[i:i + 2], 16) / 255 for i in (1, 3, 5))
-        if s.background: c.cairo_set_source_rgba(cr, 0, 0, 0, s.background); c.cairo_rectangle(cr, x - 14, top - 4, w.value + 28, h.value + 8); c.cairo_fill(cr)
-        edge = s.outline_width * size / s.size
+        if edge is None: edge = s.outline_width * size / s.size
         c.cairo_set_line_join(cr, 1)
         for extra, shade, down in ([(6, 0.18, 1.5), (3, 0.3, 1.5)] if edge else []) + [(0, 1, 0)]:
             if not edge: break
@@ -611,7 +748,6 @@ class Screen:
             p.pango_layout_set_markup(layout, m, len(m))
         self.pc.pango_cairo_show_layout(cr, layout)
         self.unref(layout)
-        return top + h.value
 
     # Keys. On Wayland an app cannot listen for keys, so `setup-keys` uses the desktop's own shortcuts.
     def grab(self, keys):
@@ -760,7 +896,7 @@ class App:
         folder = os.environ.get("CAPTIONS_TEST_FRAMES")
         if folder: screen.dump = lambda: f"{folder}/{int(time.time() * 1000)}.png".encode()
         self.warn(screen.grab(self.s.keys))
-        shown, began, self.next_look, next_settings, paused_at = None, 0, 0, 0, None
+        shown, began, self.next_look, next_settings, paused_at, sang = None, 0, 0, 0, None, 0
         running = [True]
         for sig in (signal.SIGTERM, signal.SIGINT): signal.signal(sig, lambda *_: running.clear())
         while running:
@@ -773,6 +909,7 @@ class App:
                 if self.s.reload():
                     with self.lock:
                         if self.s.keys != old["keys"]: self.warn(screen.grab(self.s.keys))
+                        if self.s.font != old["font"]: screen.load_fonts()
                         self.spell(); shown = None
                         if self.s.translate and not old["translate"]: self.translator.load([l for _, l in self.lines], self.s.translation_model)
             if self.spotify and not self.from_chrome and now >= self.next_look:
@@ -786,15 +923,23 @@ class App:
                 meaning = self.translator.done.get(self.lines[f[0]][1]) if f and self.s.translate else None
                 if f: self.translator.focus = f[0]
                 room = self.s.translate and bool(self.lines)
+                song = dict(self.track) if self.s.island and self.s.show and self.track else None
+                second = self.clock.position(now) if song else 0
             paused_at = None if playing else paused_at or now
-            if not f or (paused_at and now - paused_at > 10): screen.hide(); shown = None
+            if f: sang = now
+            if not (f or song) or (paused_at and now - paused_at > 10): screen.hide(); shown = None
+            elif song:
+                # A short gap between two lines must not make the island jump.
+                words = f[1] if f else [] if self.lines and now - sang < 2.5 else None
+                want = (version, song["title"], int(second), words, f and f[2], meaning, room, int(now * 12) if playing else None, tuple(map(str, self.s.v.values())))
+                if want != shown or screen.stale: screen.stale = False; screen.draw_island(self.s, song, second, words, f[2] if f else 0, meaning, room, now if playing else None); shown = want
             else:
                 line = (version, f[0])
                 if not shown or shown[0] != line: began = now if self.s.animation != "none" else 0
                 alpha = min(1.0, 0.15 + (now - began) / 0.2 * 0.85) * (1 if playing else 0.45)
                 want = (line, f[2], meaning, round(alpha, 2), tuple(map(str, self.s.v.values())))
                 if want != shown or screen.stale: screen.stale = False; screen.draw(self.s, f[1], f[2], meaning, alpha, room); shown = want
-            time.sleep(0.016 if f and now - began < 0.25 else 0.04 if playing and self.times else 0.15)
+            time.sleep(0.016 if f and not song and now - began < 0.25 else 0.04 if playing and self.times else 0.15)
         screen.hide()
         try: os.unlink(CONTROL)
         except OSError: pass
@@ -845,12 +990,55 @@ def remove_keys():
         print(f"Removed {len(ours)} shortcuts from GNOME.")
     except (OSError, subprocess.CalledProcessError): print("No GNOME shortcuts to remove. On other desktops, remove them in your keyboard settings.")
 
+def add_font(s, path):
+    """Copies a font file and uses it. Returns its name."""
+    if os.path.getsize(path) > 60_000_000: sys.exit("This file is too big.")
+    fc = lib("libfontconfig.so.1", {"FcFreeTypeQuery": (P, [c_char_p, U, P, P]), "FcPatternGetString": (I, [P, c_char_p, I, P])})
+    n, name = I(), c_char_p()
+    found = fc.FcFreeTypeQuery(path.encode(), 0, None, byref(n))
+    if not found or fc.FcPatternGetString(found, b"family", 0, byref(name)): sys.exit("This file is not a font that this computer can use.")
+    os.makedirs(FONTS, mode=0o700, exist_ok=True)
+    copy = os.path.join(FONTS, os.path.basename(path))
+    if os.path.abspath(path) != copy: shutil.copyfile(path, copy)
+    s.save(font=name.value.decode())
+    return s.font
+
+def add_picture(s, path):
+    """Copies a picture as an upright PNG, no larger than any screen needs, and uses it."""
+    os.makedirs(PICTURES, mode=0o700, exist_ok=True)
+    name = f"{time.time_ns()}.png"; copy = os.path.join(PICTURES, name)
+    with open(path, "rb") as f: head = f.read(24)
+    try:
+        g = lib("libgdk_pixbuf-2.0.so.0", {"gdk_pixbuf_get_file_info": (P, [c_char_p, P, P]), "gdk_pixbuf_new_from_file_at_scale": (P, [c_char_p, I, I, I, P]), "gdk_pixbuf_new_from_file": (P, [c_char_p, P]),
+            "gdk_pixbuf_apply_embedded_orientation": (P, [P]), "gdk_pixbuf_savev": (I, [P, c_char_p, c_char_p, P, P, P])}, needed=False)
+        w, h = I(), I()
+        if not g.gdk_pixbuf_get_file_info(path.encode(), byref(w), byref(h)): raise ValueError
+        if w.value * h.value > 250_000_000: sys.exit("This picture is too big.")
+        image = g.gdk_pixbuf_new_from_file_at_scale(path.encode(), 3000, 3000, 1, None) if max(w.value, h.value) > 3000 else g.gdk_pixbuf_new_from_file(path.encode(), None)
+        if not image: raise ValueError
+        if not g.gdk_pixbuf_savev(g.gdk_pixbuf_apply_embedded_orientation(image), copy.encode(), b"png", None, None, None): raise ValueError
+    except (OSError, AttributeError, ValueError):  # Without gdk-pixbuf, Cairo itself can still read PNG.
+        if head[:8] != b"\x89PNG\r\n\x1a\n": sys.exit("This picture could not be opened. Use a PNG or JPEG file; for JPEG this computer needs the gdk-pixbuf library.")
+        w, h = struct.unpack(">II", head[16:24])
+        if w * h > 40_000_000: sys.exit("This picture is too big.")
+        shutil.copyfile(path, copy)
+    s.save(background_picture=name)
+    drop_pictures(name)
+
+def drop_pictures(keep=""):
+    for f in os.listdir(PICTURES) if os.path.isdir(PICTURES) else []:
+        if f != keep: os.unlink(os.path.join(PICTURES, f))
+
 HELP = f"""Lyric Captions {VERSION}
 
   lyric-captions                     start
   lyric-captions {" | ".join(COMMANDS)}
   lyric-captions status              what is playing and whether lyrics were found
   lyric-captions set NAME VALUE      change a setting, for example: set size 50
+  lyric-captions font FILE           use a font file (.ttf, .otf), without installing it
+  lyric-captions background FILE     put a picture behind the lyrics, or a colour: background "#1B2A6B"
+  lyric-captions background none     no background
+  lyric-captions set island on       small lyrics in an island at the top, with the song and its time
   lyric-captions settings            show every setting
   lyric-captions setup-keys          keyboard shortcuts on Wayland (GNOME: added for you)
   lyric-captions remove-keys         take those GNOME shortcuts away again
@@ -866,6 +1054,14 @@ def main(args):
         return print(answer) if answer else sys.exit("Lyric Captions is not running.")
     s = Settings()
     if args[0] == "settings": return print(json.dumps(s.v, indent=2) + "\n\nFile: " + CONFIG)
+    if args[0] in ("font", "background") and len(args) == 2:
+        what = args[1]
+        if args[0] == "background" and (what == "none" or re.fullmatch(r"#[0-9a-fA-F]{6}", what)):
+            s.save(background_picture="", **({"background": 0} if what == "none" else {"background_colour": what, "background": s.background or 0.6}))
+            drop_pictures(); return print(f"background: {what}")
+        if not os.path.isfile(what): sys.exit(f"There is no file {what}")
+        if args[0] == "font": return print(f"font: {add_font(s, what)}")
+        add_picture(s, what); return print("background: your picture. Move it with: set picture_y 0.3")
     if args[0] == "setup-keys": return setup_keys(s)
     if args[0] == "remove-keys": return remove_keys()
     if args[0] == "set" and len(args) >= 3 and (args[1] in DEFAULTS or args[1] in COMMANDS):
