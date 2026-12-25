@@ -10,7 +10,7 @@ import urllib.error, urllib.parse, urllib.request
 from bisect import bisect_right
 from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
 ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
 HOME = os.path.expanduser("~")
@@ -33,6 +33,7 @@ DEFAULTS = {
     "island_top": 0,                    # Pixels below the top edge, for example to clear a desktop's top bar.
     "early": 0.15,                      # Seconds. More shows lines sooner.
     "animation": "highlight",           # highlight, fade or none
+    "buttons": True,                    # Point at the lyrics for previous, pause and next.
     "show": True, "english_letters": True, "online": True,
     "translate": True, "translation_size": 0.6, "translation_colour": "#FFFFFF",
     "translation_model": "",            # An Ollama model on this computer. Empty: the first one installed.
@@ -514,6 +515,7 @@ class Visual(C.Structure):
     _fields_ = [("visual", P), ("visualid", L), ("screen", I), ("depth", I), ("klass", I), ("r", L), ("g", L), ("b", L), ("size", I), ("bits", I)]
 class Monitor(C.Structure):
     _fields_ = [("name", L), ("primary", I), ("automatic", I), ("noutput", I), ("x", I), ("y", I), ("width", I), ("height", I), ("mw", I), ("mh", I), ("outputs", P)]
+class Rect(C.Structure): _fields_ = [("x", C.c_short), ("y", C.c_short), ("w", C.c_ushort), ("h", C.c_ushort)]
 class Hint(C.Structure): _fields_ = [("name", c_char_p), ("cls", c_char_p)]
 class KeyEvent(C.Structure):
     _fields_ = [("type", I), ("serial", L), ("send", I), ("display", P), ("window", L), ("root", L), ("sub", L), ("time", L), ("x", I), ("y", I), ("xr", I), ("yr", I), ("state", U), ("keycode", U), ("same", I)]
@@ -538,11 +540,11 @@ class Screen:
         self.x = lib("libX11.so.6", {"XOpenDisplay": (P, [c_char_p]), "XDefaultScreen": (I, [P]), "XRootWindow": (L, [P, I]), "XMatchVisualInfo": (I, [P, I, I, I, P]), "XCreateColormap": (L, [P, L, P, I]),
             "XCreateWindow": (L, [P, L, I, I, U, U, U, I, U, P, L, P]), "XMapRaised": (I, [P, L]), "XUnmapWindow": (I, [P, L]), "XRaiseWindow": (I, [P, L]), "XMoveResizeWindow": (I, [P, L, I, I, U, U]), "XFlush": (I, [P]), "XSync": (I, [P, I]),
             "XPending": (I, [P]), "XNextEvent": (I, [P, P]), "XStringToKeysym": (L, [c_char_p]), "XKeysymToKeycode": (C.c_ubyte, [P, L]), "XGrabKey": (I, [P, I, U, L, I, I, I]), "XUngrabKey": (I, [P, I, U, L]), "XSetErrorHandler": (P, [ERROR]),
-            "XInternAtom": (L, [P, c_char_p, I]), "XGetSelectionOwner": (L, [P, L]), "XDisplayWidth": (I, [P, I]), "XDisplayHeight": (I, [P, I]), "XFree": (I, [P]), "XStoreName": (I, [P, L, c_char_p]), "XSetClassHint": (I, [P, L, P]), "XConnectionNumber": (I, [P])})
+            "XInternAtom": (L, [P, c_char_p, I]), "XGetSelectionOwner": (L, [P, L]), "XDisplayWidth": (I, [P, I]), "XDisplayHeight": (I, [P, I]), "XFree": (I, [P]), "XStoreName": (I, [P, L, c_char_p]), "XSetClassHint": (I, [P, L, P]), "XConnectionNumber": (I, [P]), "XQueryPointer": (I, [P, L] + [P] * 7)})
         self.fix = lib("libXfixes.so.3", {"XFixesCreateRegion": (L, [P, P, I]), "XFixesSetWindowShapeRegion": (None, [P, L, I, I, I, L]), "XFixesDestroyRegion": (None, [P, L])})
         self.rr = lib("libXrandr.so.2", {"XRRGetMonitors": (C.POINTER(Monitor), [P, L, I, P]), "XRRFreeMonitors": (None, [P])})
         self.c = lib("libcairo.so.2", {"cairo_xlib_surface_create": (P, [P, L, P, I, I]), "cairo_xlib_surface_set_size": (None, [P, I, I]), "cairo_create": (P, [P]), "cairo_destroy": (None, [P]), "cairo_set_operator": (None, [P, I]),
-            "cairo_paint": (None, [P]), "cairo_paint_with_alpha": (None, [P, D]), "cairo_set_source_rgba": (None, [P, D, D, D, D]), "cairo_move_to": (None, [P, D, D]), "cairo_set_line_width": (None, [P, D]), "cairo_set_line_join": (None, [P, I]), "cairo_stroke": (None, [P]), "cairo_fill": (None, [P]),
+            "cairo_paint": (None, [P]), "cairo_paint_with_alpha": (None, [P, D]), "cairo_set_source_rgba": (None, [P, D, D, D, D]), "cairo_move_to": (None, [P, D, D]), "cairo_line_to": (None, [P, D, D]), "cairo_set_line_width": (None, [P, D]), "cairo_set_line_join": (None, [P, I]), "cairo_stroke": (None, [P]), "cairo_fill": (None, [P]),
             "cairo_pattern_set_extend": (None, [P, I]), "cairo_get_source": (P, [P]), "cairo_arc": (None, [P, D, D, D, D, D]), "cairo_close_path": (None, [P]), "cairo_new_sub_path": (None, [P]), "cairo_set_fill_rule": (None, [P, I]), "cairo_clip": (None, [P]), "cairo_save": (None, [P]), "cairo_restore": (None, [P]), "cairo_translate": (None, [P, D, D]), "cairo_scale": (None, [P, D, D]),
             "cairo_set_source_surface": (None, [P, P, D, D]), "cairo_image_surface_create_from_png": (P, [c_char_p]), "cairo_surface_status": (I, [P]), "cairo_surface_destroy": (None, [P]), "cairo_image_surface_get_width": (I, [P]), "cairo_image_surface_get_height": (I, [P]),
             "cairo_rectangle": (None, [P, D, D, D, D]), "cairo_new_path": (None, [P]), "cairo_push_group": (None, [P]), "cairo_pop_group_to_source": (None, [P]), "cairo_surface_flush": (None, [P]), "cairo_surface_write_to_png": (I, [P, c_char_p]), "cairo_get_target": (P, [P]), "cairo_get_group_target": (P, [P])})
@@ -560,11 +562,17 @@ class Screen:
         self.root = x.XRootWindow(self.d, self.number)
         v = Visual()
         if not x.XMatchVisualInfo(self.d, self.number, 32, 4, byref(v)): sys.exit("This screen cannot show clear windows (no 32-bit colour).")
-        a = Attributes(background_pixel=0, border_pixel=0, override_redirect=1, colormap=x.XCreateColormap(self.d, self.root, v.visual, 0), event_mask=1 << 15)
-        self.w = x.XCreateWindow(self.d, self.root, 0, 0, 10, 10, 0, 32, 1, v.visual, 1 << 1 | 1 << 3 | 1 << 9 | 1 << 11 | 1 << 13, byref(a))
-        x.XStoreName(self.d, self.w, b"Lyric Captions"); x.XSetClassHint(self.d, self.w, byref(Hint(b"lyric-captions", b"LyricCaptions")))
-        empty = self.fix.XFixesCreateRegion(self.d, None, 0)  # An empty input area: clicks go to the window below.
-        self.fix.XFixesSetWindowShapeRegion(self.d, self.w, 2, 0, 0, empty); self.fix.XFixesDestroyRegion(self.d, empty)
+        def window(name, events, w=10, h=10):
+            a = Attributes(background_pixel=0, border_pixel=0, override_redirect=1, colormap=x.XCreateColormap(self.d, self.root, v.visual, 0), event_mask=events)
+            made = x.XCreateWindow(self.d, self.root, 0, 0, w, h, 0, 32, 1, v.visual, 1 << 1 | 1 << 3 | 1 << 9 | 1 << 11 | 1 << 13, byref(a))
+            x.XStoreName(self.d, made, name); x.XSetClassHint(self.d, made, byref(Hint(b"lyric-captions", b"LyricCaptions")))
+            return made
+        self.bw = window(b"Lyric Captions buttons", 1 << 2 | 1 << 4 | 1 << 5 | 1 << 15, *self.BUTTONS)
+        self.w = window(b"Lyric Captions", 1 << 4 | 1 << 15)
+        self.b_surface = self.c.cairo_xlib_surface_create(self.d, self.bw, v.visual, *self.BUTTONS)
+        self.area, self.b_shown, self.b_at, self.b_playing, self.near_at, self.in_buttons, self.arm_at, self.armed = None, False, (0, 0), None, 0, False, 0, ()
+        self.wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland"
+        self.take_input(None)
         self.surface, self.box, self.shown, self.grabbed = self.c.cairo_xlib_surface_create(self.d, self.w, v.visual, 10, 10), None, False, []
         self.picture_name, self.picture = "", None
         self.load_fonts()
@@ -589,6 +597,58 @@ class Screen:
         else: self.c.cairo_surface_destroy(p); print("The background picture could not be read.", file=sys.stderr)
 
     def is_see_through(self): return bool(self.x.XGetSelectionOwner(self.d, self.x.XInternAtom(self.d, b"_NET_WM_CM_S%d" % self.number, 0)))
+
+    # Buttons for the song, while the pointer is on the lyrics.
+    BUTTONS, ACTIONS = (144, 44), ("previous", "play-pause", "next")
+
+    def take_input(self, r):
+        """Only `r` of the lyrics window feels the pointer. None: nothing does, and clicks go to the window below."""
+        if r == self.armed: return
+        self.armed = r
+        region = self.fix.XFixesCreateRegion(self.d, byref(Rect(*r)) if r else None, 1 if r else 0)
+        self.fix.XFixesSetWindowShapeRegion(self.d, self.w, 2, 0, 0, region); self.fix.XFixesDestroyRegion(self.d, region)
+
+    def hover(self, now, on, playing):
+        """X11 tells where the pointer is. Wayland tells only when it enters one of our windows, so there the
+        lyrics feel for it twice a second and let go at once: a click still goes to the window below."""
+        # Without a line the buttons stay while the pointer is on them: the next song may still be loading.
+        if not on or not (self.shown and self.area or self.b_shown): self.take_input(None); self.hide_buttons(); return
+        ax, ay, aw, ah = self.area if self.shown else (0, 0, 0, 0)
+        if self.wayland:
+            near = self.in_buttons
+            if not self.shown: self.take_input(None)
+            elif now >= self.arm_at: self.take_input((ax - self.box[0], ay - self.box[1], aw, ah))
+        else:
+            root, child, x, y, wx, wy, mask = L(), L(), I(), I(), I(), I(), U()
+            self.x.XQueryPointer(self.d, self.root, *map(byref, (root, child, x, y, wx, wy, mask)))
+            inside = lambda x0, y0, w, h, m=0: x0 - m <= x.value < x0 + w + m and y0 - m <= y.value < y0 + h + m
+            near = inside(ax, ay, aw, ah) or (self.b_shown and inside(*self.b_at, *self.BUTTONS, 12))
+        if near: self.near_at = now
+        if now - self.near_at < (1.3 if self.wayland else 0.6): self.show_buttons(playing)
+        else: self.hide_buttons()
+
+    def hide_buttons(self):
+        if self.b_shown: self.x.XUnmapWindow(self.d, self.bw); self.x.XFlush(self.d); self.b_shown = self.in_buttons = False
+
+    def show_buttons(self, playing):
+        if not self.b_shown:
+            mx, my, mw, mh = self.monitor(); (ax, ay, aw, ah), (w, h) = self.area, self.BUTTONS
+            above = ay - h - 6 >= my  # The island is at the top, so its buttons go below.
+            self.b_at = min(max(ax + aw // 2 - w // 2, mx), mx + mw - w), ay - h - 6 if above else ay + ah + 6
+            self.x.XMoveResizeWindow(self.d, self.bw, *self.b_at, w, h); self.x.XMapRaised(self.d, self.bw); self.b_shown, self.b_playing = True, None
+        if playing == self.b_playing: return
+        self.b_playing = playing
+        c, (w, h) = self.c, self.BUTTONS; cr = c.cairo_create(self.b_surface)
+        c.cairo_set_operator(cr, 0); c.cairo_paint(cr); c.cairo_set_operator(cr, 2)
+        c.cairo_set_source_rgba(cr, 0.08, 0.08, 0.08, 0.92); self.rounded(cr, 0, 0, w, h, h / 2); c.cairo_fill(cr); c.cairo_set_source_rgba(cr, 1, 1, 1, 1)
+        def triangle(x, way):
+            c.cairo_move_to(cr, x - 6 * way, h / 2 - 8); c.cairo_line_to(cr, x + 7 * way, h / 2); c.cairo_line_to(cr, x - 6 * way, h / 2 + 8); c.cairo_close_path(cr); c.cairo_fill(cr)
+        def bar(x, wide=3): c.cairo_rectangle(cr, x, h / 2 - 8, wide, 16); c.cairo_fill(cr)
+        triangle(w / 6 + 3, -1); bar(w / 6 - 8)
+        if playing: bar(w / 2 - 7, 5); bar(w / 2 + 2, 5)
+        else: triangle(w / 2 + 1, 1)
+        triangle(w * 5 / 6 - 3, 1); bar(w * 5 / 6 + 5)
+        c.cairo_destroy(cr); c.cairo_surface_flush(self.b_surface); self.x.XFlush(self.d)
 
     def monitor(self):
         n = I(); m = self.rr.XRRGetMonitors(self.d, self.root, 1, byref(n))
@@ -634,6 +694,7 @@ class Screen:
         c.cairo_push_group(cr)  # Draw off screen first, so the window never flickers.
         whole = fixed or max(r[1] for r in rows) + (2 * (b + pad) if panel else 0)
         left = round(min(max(mw * s.x - whole / 2, 8), max(8, mw - whole - 8)))
+        self.area = (mx + left, my + top + round(above - edge), round(whole), round(edge * 2 + first + (second + 2 if second else 0)))
         if panel: self.paint_panel(cr, s, left, round(above - edge), whole, round(edge * 2 + first + (second + 2 if second else 0)))
         y = above + (first - rows[0][2]) / 2
         for layout, w, tall, t, lit, size, colour in rows:
@@ -665,6 +726,7 @@ class Screen:
             self.x.XMoveResizeWindow(self.d, self.w, *box); c.cairo_xlib_surface_set_size(self.surface, w, h); self.box = box
         if not self.shown: self.x.XMapRaised(self.d, self.w); self.shown = True
         else: self.x.XRaiseWindow(self.d, self.w)
+        self.area = box
         cr = c.cairo_create(self.surface); c.cairo_push_group(cr)
         round_by, up = min(px(18), h // 2), 0 if s.island_top else px(40)  # At the edge, the upper corners are out of sight.
         c.cairo_set_source_rgba(cr, 0, 0, 0, 1); self.rounded(cr, 0, -up, w, h + up, round_by); c.cairo_fill(cr)
@@ -771,7 +833,12 @@ class Screen:
         out, e = [], Event()
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, byref(e))
-            if e.type == 12: self.stale = True  # Uncovered: the picture may be gone.
+            ours = e.key.window == self.bw if e.type in (4, 7, 8, 12) else False
+            if e.type == 12 and ours: self.b_playing = None
+            elif e.type == 12: self.stale = True  # Uncovered: the picture may be gone.
+            if e.type in (7, 8) and ours: self.in_buttons = e.type == 7
+            elif e.type == 7: self.near_at = time.monotonic(); self.arm_at = self.near_at + 0.5; self.take_input(None)
+            if e.type == 4 and ours and e.key.keycode == 1: out.append(self.ACTIONS[min(2, max(0, e.key.x * 3 // self.BUTTONS[0]))])
             if e.type == 2: out.append(self.keys.get((e.key.keycode, e.key.state & ~(2 | 16) & 0xFF)))
         return [a for a in out if a]
 
@@ -896,7 +963,8 @@ class App:
         folder = os.environ.get("CAPTIONS_TEST_FRAMES")
         if folder: screen.dump = lambda: f"{folder}/{int(time.time() * 1000)}.png".encode()
         self.warn(screen.grab(self.s.keys))
-        shown, began, self.next_look, next_settings, paused_at, sang = None, 0, 0, 0, None, 0
+        shown, began, self.next_look, next_settings, sang = None, 0, 0, 0, 0
+        paused_at = -1e9  # A song that was already paused shows nothing. Only a pause that we saw starts the 10 seconds.
         running = [True]
         for sig in (signal.SIGTERM, signal.SIGINT): signal.signal(sig, lambda *_: running.clear())
         while running:
@@ -939,6 +1007,7 @@ class App:
                 alpha = min(1.0, 0.15 + (now - began) / 0.2 * 0.85) * (1 if playing else 0.45)
                 want = (line, f[2], meaning, round(alpha, 2), tuple(map(str, self.s.v.values())))
                 if want != shown or screen.stale: screen.stale = False; screen.draw(self.s, f[1], f[2], meaning, alpha, room); shown = want
+            screen.hover(now, self.s.buttons, playing)
             time.sleep(0.016 if f and not song and now - began < 0.25 else 0.04 if playing and self.times else 0.15)
         screen.hide()
         try: os.unlink(CONTROL)

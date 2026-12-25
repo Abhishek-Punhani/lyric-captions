@@ -93,7 +93,7 @@ final class CaptionWindow {
     /// The longest a line may be: inside the panel, or almost the whole display.
     private func room(_ s: CaptionStyle, _ screen: NSScreen) -> Double {
         guard s.hasPanel else { return screen.frame.width * 0.94 - 36 }
-        return (s.panelWidth > 0 ? min(screen.frame.width * s.panelWidth, screen.frame.width - 16) : screen.frame.width * 0.94) - 36 - s.border * 2
+        return (s.panelWidth > 0 ? min((screen.frame.width * s.panelWidth).rounded(), screen.frame.width - 16) : screen.frame.width * 0.94) - 36 - s.border * 2
     }
     private func addMeaning(animated: Bool) {
         let text = caption == nil && hasMeanings ? "This is where the translation goes" : meaning
@@ -111,7 +111,7 @@ final class CaptionWindow {
     private func present(_ c: Caption?, animated: Bool = true) {
         if settings.style.island { return presentIsland(c, animated: animated) }
         strip.island.hide()
-        guard let c, let screen else { strip.show(nil, x: 0); watchMouse(false); return }
+        guard let c, let screen else { strip.show(nil, x: 0); if !isOnButtons { watchMouse(false) }; return }
         let s = settings.style.checked
         var below = hasMeanings ? s.size * (0.8 + s.subSize * 1.5) + 14 : 0
         // Near the bottom edge the pair moves up, so the translation is never cut off.
@@ -183,10 +183,14 @@ final class CaptionWindow {
         if let m = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] e in MainActor.assumeIsolated { self?.pointerMoved(NSEvent.mouseLocation) }; return e }) { monitors.append(m) }
     }
 
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    /// The buttons stay under the pointer while the next song loads, so they can be pressed again.
+    private var isOnButtons: Bool { buttons.map { $0.isVisible && $0.frame.contains(pointer()) } ?? false }
+
     func pointerMoved(_ p: NSPoint) {
-        guard let line = lineOnScreen, panel.alphaValue > 0 else { return }
-        let over = line.contains(p) || (buttons?.isVisible == true && buttons!.frame.insetBy(dx: -12, dy: -12).contains(p))
-        if over { hideButtons?.invalidate(); hideButtons = nil; showButtons(near: line) }
+        guard panel.alphaValue > 0 || buttons?.isVisible == true else { return }
+        let line = lineOnScreen, over = line?.contains(p) == true || (buttons?.isVisible == true && buttons!.frame.insetBy(dx: -12, dy: -12).contains(p))
+        if over { hideButtons?.invalidate(); hideButtons = nil; if let line { showButtons(near: line) } }
         else if buttons?.isVisible == true, hideButtons == nil {
             hideButtons = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.buttons?.orderOut(nil); self?.hideButtons = nil }

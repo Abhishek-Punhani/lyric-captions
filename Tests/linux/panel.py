@@ -44,6 +44,7 @@ for k, v in (("border", "4"), ("border_colour", "#0000FF"), ("corners", "0"), ("
 spec = importlib.util.spec_from_loader("app", importlib.machinery.SourceFileLoader("app", APP)); app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
 app.write_file = lambda *a: None  # From here on nothing is saved.
 s, screen = app.Settings(), app.Screen(); screen.dump = lambda: b"shot.png"
+sw, sh = screen.monitor()[2:]
 def shot(words=("i",), meaning=None, **change):
     s.v = app.clean_settings({**s.v, **change}); screen.draw(s, list(words), 0, meaning, 1.0, bool(meaning)); return read_png("shot.png")
 def panel(w, h, at):
@@ -52,12 +53,12 @@ def panel(w, h, at):
 near = lambda a, b, d=6: abs(a - b) <= d
 
 w, h, at = shot(); x0, y0, x1, y1 = panel(w, h, at); blue, my = (0, 0, 255, 255), y0 + 8
-check("the panel is half of the screen, in the middle", (x0, x1) == (400, 1200), (x0, x1))
-check("the border is exactly 4 pixels on every side", all(at(x0 + i, my) == at(x1 - 1 - i, my) == at(700, y0 + i) == at(700, y1 - 1 - i) == blue for i in range(4)) and not any(p == blue for p in (at(x0 + 4, my), at(x1 - 5, my), at(700, y0 + 4), at(700, y1 - 5))))
+check("the panel is half of the screen, in the middle", (x0, x1) == (sw // 4, sw // 4 * 3), (x0, x1))
+check("the border is exactly 4 pixels on every side", all(at(x0 + i, my) == at(x1 - 1 - i, my) == at(x0 + 300, y0 + i) == at(x0 + 300, y1 - 1 - i) == blue for i in range(4)) and not any(p == blue for p in (at(x0 + 4, my), at(x1 - 5, my), at(x0 + 300, y0 + 4), at(x0 + 300, y1 - 5))))
 check("the picture reaches the border on both sides", near(at(x0 + 4, my)[0], 0) and near(at(x1 - 5, my)[0], 255), (at(x0 + 4, my), at(x1 - 5, my)))
 share = (y1 - y0 - 8) / (x1 - x0 - 8) * 255
 for f in (0, 0.5, 1):
-    w, h, at = shot(picture_y=f); a, b = at(410, y0 + 5)[1], at(410, y1 - 6)[1]
+    w, h, at = shot(picture_y=f); a, b = at(x0 + 10, y0 + 5)[1], at(x0 + 10, y1 - 6)[1]
     check(f"cuts the picture in the right place ({f})", near(a, (255 - share) * f) and near(b, (255 - share) * f + share), (a, b, share))
 size = panel(*shot(["i"])); check("stays the same size from line to line", panel(*shot("a much longer line of words that somebody made up for this".split())) == size)
 w, h, at = shot(corners=20, background_picture="", background=1, background_colour="#00FF00"); check("round corners are see-through", at(x0, y0)[3] == 0 and at(x0 + 60, y0 + 8) == (0, 255, 0, 255), at(x0 + 60, y0 + 8))
@@ -65,19 +66,21 @@ check("nothing is drawn behind the words by default", not shot(border=0, backgro
 fc = app.lib("libfontconfig.so.1", {"FcNameParse": (app.P, [app.c_char_p]), "FcConfigSubstitute": (app.I, [app.P, app.P, app.I]), "FcDefaultSubstitute": (None, [app.P]), "FcFontMatch": (app.P, [app.P, app.P, app.P]), "FcPatternGetString": (app.I, [app.P, app.c_char_p, app.I, app.P])})
 q, res, got = fc.FcNameParse(new.encode()), app.I(), app.c_char_p(); fc.FcConfigSubstitute(None, q, 0); fc.FcDefaultSubstitute(q); fc.FcPatternGetString(fc.FcFontMatch(None, q, app.byref(res)), b"family", 0, app.byref(got))
 check("the app finds the added font", got.value.decode().startswith(new), got.value)
-wide = lambda f: panel(*shot(["wwwwwwwwww"], font=f, background=1, border=0, panel_width=0, corners=0))
-a, b = wide(new), wide(name); check("and draws with it", a[2] - a[0] == b[2] - b[0], (a, b))
+s.v = app.clean_settings({**s.v, "font": new, "bold": False}); cr = screen.c.cairo_create(screen.surface); lay = screen.layout(cr, s, ["Ag"], 40, 500)[0]
+pango = app.lib("libpango-1.0.so.0", {"pango_layout_get_context": (app.P, [app.P]), "pango_layout_get_font_description": (app.P, [app.P]), "pango_context_load_font": (app.P, [app.P, app.P]), "pango_font_describe": (app.P, [app.P]), "pango_font_description_get_family": (app.c_char_p, [app.P])})
+used = pango.pango_font_description_get_family(pango.pango_font_describe(pango.pango_context_load_font(pango.pango_layout_get_context(lay), pango.pango_layout_get_font_description(lay)))).decode()
+check("and draws with it", used.startswith(new), used)
 for size in (16, 160):
     for y in (0.02, 0.98):
         s.v = app.clean_settings({**s.v, "size": size, "y": y, "border": 20}); screen.draw(s, ["Ag"], 0, "a meaning", 1.0, True); _, top, _, tall = screen.box
-        check(f"stays on the screen (size {size}, y {y})", top >= 0 and top + tall <= 900, screen.box)
+        check(f"stays on the screen (size {size}, y {y})", top >= 0 and top + tall <= sh, screen.box)
 
 song = {"title": "Paper Boats", "artist": "Band", "duration": 215}
 s.v = app.clean_settings({**app.DEFAULTS, "island": True})
 def island(words=("hello", "there"), meaning="what it means", beat=1.0, second=83, title=None, **change):
     s.v = app.clean_settings({**s.v, **change}); screen.draw_island(s, {**song, "title": title or song["title"]}, second, words and list(words), 1, meaning, True, beat); return read_png("shot.png")
 black = (0, 0, 0, 255)
-w, h, at = island(); check("the island hangs from the top, in the middle", screen.box == ((1600 - w) // 2, 0, w, h) and at(0, 0) == at(w - 1, 0) == black and at(0, h - 1)[3] == at(w - 1, h - 1)[3] == 0, screen.box)
+w, h, at = island(); check("the island hangs from the top, in the middle", screen.box == ((sw - w) // 2, 0, w, h) and at(0, 0) == at(w - 1, 0) == black and at(0, h - 1)[3] == at(w - 1, h - 1)[3] == 0, screen.box)
 ink = lambda at, x0, x1, y0, y1: {at(x, y) for x in range(x0, x1) for y in range(y0, y1)} - {black}
 check("it holds bars, song, time, words and meaning", all(ink(at, *r) for r in ((16, 34, 4, 26), (110, w - 110, 4, 26), (w - 100, w - 14, 4, 26), (40, w - 40, 32, 52), (40, w - 40, 54, h - 4))) and not ink(at, 0, 14, 0, 40))
 bars = lambda b: [[at(x, y) for x in range(16, 34) for y in range(4, 26)] for at in [island(beat=b)[2]]][0]

@@ -31,7 +31,7 @@ Xvfb "$DISPLAY" -screen 0 1600x900x24 >/dev/null 2>&1 & started+=($!)
 dbus-daemon --session --print-address=1 --nofork > bus 2>/dev/null & started+=($!)
 sleep 1.5; export DBUS_SESSION_BUS_ADDRESS="$(head -1 bus)"
 python3 "$here/services.py" & started+=($!)
-python3 "$here/player.py" 100 > player.log & started+=($!)
+python3 "$here/player.py" 200 > player.log & started+=($!)
 sleep 1; "$app" > app.log 2>&1 & pid=$!; started+=($pid); sleep 4
 has "finds the song and its lyrics" "$("$app" status)" "Mangoes · Band: lyrics found"
 has "is over every window and lets clicks through" "$(python3 "$here/window.py")" "top click-through"
@@ -40,6 +40,7 @@ python3 "$here/keys.py" Control_L Alt_L n; sleep 2
 has "Ctrl+Alt+N is next" "$(cat player.log)" Next; has "and the lyrics change" "$("$app" status)" "Typed · Band: lyrics found"
 python3 "$here/keys.py" Caps_Lock; python3 "$here/keys.py" Control_L Alt_L p; sleep .6; python3 "$here/keys.py" Caps_Lock
 has "Ctrl+Alt+P pauses, with Caps Lock on" "$(cat player.log)" PlayPause; "$app" play-pause >/dev/null
+python3 "$here/mouse.py" player.log X11 || failed=1
 low=$(python3 "$here/window.py"); "$app" set y 0.2 >/dev/null; sleep 1; high=$(python3 "$here/window.py")
 check "a changed position shows at once" "$([ "${high##*y=}" -lt "${low##*y=}" ] && echo higher)" higher
 "$app" set island on >/dev/null; sleep 1; has "the island opens at the top edge" "$(python3 "$here/window.py" shown)" "top click-through y=0"
@@ -56,6 +57,18 @@ PY
 ); has "a web page cannot connect" "$stranger" 403
 
 python3 "$here/panel.py" "$app" || failed=1
+
+echo "--- buttons the Wayland way"
+"$app" quit > /dev/null; sleep 1
+XDG_SESSION_TYPE=wayland "$app" > app2.log 2>&1 & pid=$!; started+=($pid); sleep 4
+"$app" set y 0.9 >/dev/null; "$app" next >/dev/null; sleep 3
+python3 "$here/mouse.py" player.log Wayland || { failed=1; cat app2.log; }
+"$app" set island on >/dev/null; sleep 1; python3 "$here/mouse.py" player.log "the island" || failed=1
+
+echo "--- Chrome drops the link while the song is paused"
+"$app" quit >/dev/null; sleep 1
+DBUS_SESSION_BUS_ADDRESS=unix:path=/nowhere "$app" > app3.log 2>&1 & pid=$!; started+=($pid); sleep 1.5
+python3 "$here/reconnect.py" || { failed=1; cat app3.log; }
 
 echo "--- uninstall"
 sh -s uninstall < "$repo/install.sh" > un.log 2>&1; check "uninstalls" $? 0; sleep 1

@@ -43,4 +43,13 @@ import Testing
         w.isPreviewing = false; #expect(w.opacity == 0)
         w.isMoving = true; #expect(w.opacity == 1)
     }
+
+    @Test func buttonsStayUnderThePointerWhileTheNextSongLoads() async throws {
+        let w = window(); w.isPlaying = true; w.show(line); defer { w.panel.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(300))
+        let f = w.panel.convertToScreen(w.strip.line!.frame); w.pointerMoved(NSPoint(x: f.midX, y: f.midY))
+        let b = try #require(w.buttonsPanel), on = NSPoint(x: b.frame.midX, y: b.frame.midY)
+        w.pointer = { on }; w.pointerMoved(on); w.show(nil); #expect(b.isVisible)
+        w.pointer = { .zero }; w.pointerMoved(.zero); try await Task.sleep(for: .milliseconds(900)); #expect(!b.isVisible)
+    }
 }

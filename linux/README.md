@@ -25,6 +25,8 @@ To start it with your computer, add `~/.local/bin/lyric-captions` (as a full pat
 
 On **Wayland** (Ubuntu and Fedora use it by default) an app may not listen for keys. Run `lyric-captions setup-keys` once: on GNOME it adds the shortcuts for you, elsewhere it prints what to add in your keyboard settings. Change one with, for example, `lyric-captions set next ctrl+alt+Right`.
 
+**Or use the pointer:** hold it over the lyrics or the island, and previous, pause and next buttons appear. `lyric-captions set buttons off` stops that. On Wayland a click made in the very moment the pointer arrives can land on the lyrics instead of the window below.
+
 ## Look and position
 Changes show at once:
 

@@ -24,7 +24,7 @@
 - **Out of the way.** It floats over your other apps, and clicks go through it.
 - **English translation** in smaller letters below, made on your own computer.
 - **English letters for Hindi.** होना था shows as "hona tha".
-- **Change the song from any app** with a keyboard shortcut. On a Mac you can also point at the lyrics to get buttons.
+- **Change the song from any app** with a keyboard shortcut, or point at the lyrics to get previous, pause and next buttons.
 - **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Linux and on displays without a notch.
 - **Your look.** Size, colours, outline, animation, position and timing. Add your own font file. Put a colour or your own picture behind the words, with a border if you like.
 - **Out of sight when paused.** The line goes away 10 seconds after you pause.
