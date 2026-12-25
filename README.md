@@ -2,7 +2,7 @@
 
 <h1 align="center">Lyric Captions</h1>
 
-<p align="center">Live lyrics for the song playing in Spotify, as one animated line over your other apps.<br>No window, no background. Free and open source, for <b>macOS</b> and <b>Linux</b>.</p>
+<p align="center">Live lyrics for the song playing in Spotify, as one animated line over your other apps.<br>No window in the way. Free and open source, for <b>macOS</b> and <b>Linux</b>.</p>
 
 <p align="center">
 <a href="https://github.com/Abhishek-Punhani/lyric-captions/actions/workflows/ci.yml"><img src="https://github.com/Abhishek-Punhani/lyric-captions/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
@@ -14,6 +14,10 @@
 
 <p align="center"><img src="docs/captions.gif" alt="Lyrics filling with colour word by word, with the English meaning underneath" width="720"><br><sub>Drawn by the Mac app. The song is made up.</sub></p>
 
+<p align="center"><img src="docs/island.gif" alt="The island around a Mac's notch: moving bars, the time, the song name, and small lyrics with their English meaning" width="720"><br><sub>Or as an island around the notch, on a Mac.</sub></p>
+
+<p align="center"><img src="docs/island-linux.gif" alt="The same island on Linux, hanging from the top edge of the screen" width="720"><br><sub>And on Linux, from the top edge of the screen. The islands are drawn by the apps; the desktops behind them are illustrations.</sub></p>
+
 ## What it does
 
 - **One line, in time.** Each line appears as it is sung and fills with colour from word to word.
@@ -21,7 +25,9 @@
 - **English translation** in smaller letters below, made on your own computer.
 - **English letters for Hindi.** होना था shows as "hona tha".
 - **Change the song from any app** with a keyboard shortcut. On a Mac you can also point at the lyrics to get buttons.
-- **Your look.** Font, size, colours, outline, animation, background, position and timing.
+- **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Linux and on displays without a notch.
+- **Your look.** Size, colours, outline, animation, position and timing. Add your own font file. Put a colour or your own picture behind the words, with a border if you like.
+- **Out of sight when paused.** The line goes away 10 seconds after you pause.
 - **Private.** No account, no Spotify login, no statistics.
 
 ## Install
@@ -52,6 +58,22 @@ Skip this if you use Spotify's own app on Linux.
 | Translation | macOS 26 or later | With [Ollama](https://ollama.com) and one model |
 
 Linux needs Python 3.9 or later and X11 or XWayland. If a system library is missing, the installer names it and prints the command for your distribution. More in the [Linux guide](linux/README.md).
+
+### Make it yours
+
+<p align="center"><img src="docs/looks.jpg" alt="Three looks: a blue panel with a gold border, a sunset picture with a white border, and an added font with a thin border" width="640"></p>
+
+| | macOS: speech bubble > **Settings** | Linux: in a terminal |
+|---|---|---|
+| Island at the top | **Position** > In an island at the top, or **Island at the Top** in the menu | `lyric-captions set island on`, and `island_size` |
+| Your own font (.ttf, .otf) | **Look** > Add Font… | `lyric-captions font FILE` |
+| Colour behind the words | **Background and border** > Colour | `lyric-captions background "#1B2A6B"` |
+| Your own picture | **Background and border** > Picture | `lyric-captions background FILE` |
+| Border and round corners | **Background and border** | `lyric-captions set border 4`, `border_colour`, `corners` |
+
+A picture is never stretched. If it is bigger than the panel, the rest is cut off: on a Mac, drag the marked part to choose what shows; on Linux use `lyric-captions set picture_y 0.3` (0 is the top, 1 the bottom). Fonts and pictures are copied into the app's own folder and stay on your computer.
+
+The island always stays black, so the background and border are for the floating line. Its bars move while music plays, but do not follow the sound. On Linux it covers the middle of a top bar, such as GNOME's clock; `lyric-captions set island_top 34` moves it below.
 
 ### Update or remove
 
