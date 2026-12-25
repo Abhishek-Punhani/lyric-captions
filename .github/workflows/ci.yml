@@ -1,0 +1,51 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: scripts/test.sh
+      - run: scripts/package.sh mac sums
+      - name: Install, install again, uninstall
+        run: |
+          export LYRIC_CAPTIONS_URL="file://$PWD/dist/release" LYRIC_CAPTIONS_NO_START=1 LYRIC_CAPTIONS_APPS="$RUNNER_TEMP/Apps"
+          sh < install.sh; sh < install.sh
+          codesign --verify --strict --deep "$RUNNER_TEMP/Apps/Lyric Captions.app"
+          sh -s uninstall < install.sh
+          test ! -e "$RUNNER_TEMP/Apps/Lyric Captions.app"; test ! -e "$HOME/lyric-captions-extension"
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first part of each command is what install.sh tells people to install. The second part is for the test only.
+        include:
+          - image: ubuntu:24.04
+            setup: apt-get update -q && apt-get install -qy python3 libx11-6 libxfixes3 libxrandr2 libcairo2 libpangocairo-1.0-0 libglib2.0-0 && apt-get install -qy curl xvfb dbus libxtst6 fonts-noto-core
+          - image: debian:12
+            setup: apt-get update -q && apt-get install -qy python3 libx11-6 libxfixes3 libxrandr2 libcairo2 libpangocairo-1.0-0 libglib2.0-0 && apt-get install -qy curl xvfb dbus libxtst6 fonts-noto-core
+          - image: fedora:latest
+            setup: dnf install -qy python3 libX11 libXfixes libXrandr cairo pango glib2 && dnf install -qy tar gzip xorg-x11-server-Xvfb dbus-daemon libXtst google-noto-sans-fonts
+          - image: archlinux:latest
+            setup: pacman -Syu --noconfirm --needed python libx11 libxfixes libxrandr cairo pango glib2 && pacman -S --noconfirm --needed xorg-server-xvfb dbus libxtst noto-fonts
+          - image: opensuse/tumbleweed
+            setup: zypper -nq install python3 libX11-6 libXfixes3 libXrandr2 libcairo2 libpangocairo-1_0-0 libgio-2_0-0 && zypper -nq install curl tar gzip gawk xorg-x11-server-Xvfb dbus-1-daemon libXtst6 google-noto-sans-fonts
+    name: linux (${{ matrix.image }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: scripts/package.sh linux sums
+      - run: docker run --rm -v "$PWD:/r:ro" "$IMAGE" sh -c "($SETUP) >/dev/null && bash /r/Tests/linux/run.sh"
+        env:
+          IMAGE: ${{ matrix.image }}
+          SETUP: ${{ matrix.setup }}

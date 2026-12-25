@@ -1,0 +1,27 @@
+# A tag such as v1.2.3 runs every test, builds both apps and publishes them. install.sh downloads the latest release.
+name: Release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tag must match the version in the files
+        run: |
+          v="$(cat VERSION)"; test "v$v" = "$GITHUB_REF_NAME"
+          grep -q "\"version\": \"$v\"" extension/manifest.json; grep -q "^VERSION = \"$v\"" linux/lyric-captions
+      - run: scripts/package.sh
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Lyric Captions ${GITHUB_REF_NAME#v}" --generate-notes dist/release/*
+        env:
+          GH_TOKEN: ${{ github.token }}
