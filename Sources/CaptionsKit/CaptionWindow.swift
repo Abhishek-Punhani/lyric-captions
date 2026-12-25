@@ -35,7 +35,11 @@ final class CaptionWindow {
     private var monitors: [Any] = []
     private var hideButtons: Timer?
     private var hidePaused: Timer?
-    var isPlaying = false { didSet { if isPlaying != oldValue { dim(); buttonState.playing = isPlaying } } }
+    /// How visible the line is, or is becoming.
+    private(set) var opacity = 1.0 { didSet { panel.animator().alphaValue = opacity } }
+    var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    private var pausedAt = -Double.infinity
+    var isPlaying = false { didSet { if isPlaying != oldValue { pausedAt = now(); dim(); buttonState.playing = isPlaying } } }
     let buttonState = ButtonState()
     var onPress: ((PlayerButton) -> Void)? { didSet { buttonState.press = onPress } }
 
@@ -110,13 +114,15 @@ final class CaptionWindow {
         dim()
     }
 
-    /// A paused line fades, then goes away, so it does not sit over other work.
+    /// A paused line fades, then goes away, so it does not sit over other work. The wait counts from
+    /// the pause, so drawing the line again (when Chrome reconnects, say) cannot bring it back.
     private func dim() {
         hidePaused?.invalidate()
-        let waiting = !isPlaying && !isMoving && !isPreviewing
-        panel.animator().alphaValue = waiting ? 0.45 : 1
-        guard waiting else { return }
-        hidePaused = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.panel.animator().alphaValue = 0 } }
+        guard !isPlaying && !isMoving && !isPreviewing else { opacity = 1; return }
+        let left = 10 - (now() - pausedAt)
+        guard left > 0 else { opacity = 0; return }
+        opacity = 0.45
+        hidePaused = Timer.scheduledTimer(withTimeInterval: left, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.opacity = 0 } }
     }
 
     private func drag(to centre: NSPoint) {

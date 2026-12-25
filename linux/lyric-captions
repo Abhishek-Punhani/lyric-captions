@@ -10,7 +10,7 @@ import urllib.error, urllib.parse, urllib.request
 from bisect import bisect_right
 from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
 ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
 HOME = os.path.expanduser("~")

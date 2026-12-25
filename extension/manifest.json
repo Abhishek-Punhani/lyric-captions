@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lyric Captions Link",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tells the Lyric Captions app on this computer which song the web player is playing, and passes on play, next and previous.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnzykfI4XpVGEldRB8dsGyXMH50SFN7yG5zoFIQswMc0afok027QHRxa9vGQDCWeCdtJJowtorjQ8qPKihEhlsFvLwlagfZPSk6JT9JiZXTE64/pQEQUCXo8ad7dih/I2zWq6vn0qbSNrTuQ0nefucUV2fjaW1j2XK1SK34rGCKETy04ujHSdSg8gpFq6u1ZSOGAA8YfoW3T2EGOOthatmClIysdEbUi6XP7d38SykzlHpGfaILmX8BID4tPPOyxGbfTrqG8x4w5Im6lqsa/QMOC6Ed8MRyKxm7RWAQzr/6ZTNbhchZDmioVzcwvmHxcglrFpEGEeovPrrOpYCdmwcQIDAQAB",
