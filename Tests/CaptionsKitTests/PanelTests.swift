@@ -138,6 +138,15 @@ import Testing
         w.show(nil); w.rebuild(); #expect(w.strip.backdrop.alphaValue == 0)
     }
 
+    @Test func aLongWordAlwaysFits() {
+        for width in stride(from: 40.0, through: 900, by: 7.3) {
+            for word in ["somewhat", "extraordinarily", "WWWWWWWWWWWWWW"] {
+                var s = CaptionStyle(); s.size = 100
+                #expect(LineView(Caption(id: 0, words: ["a", word]), style: s, maxWidth: width, calm: true).frame.width <= width + 36)
+            }
+        }
+    }
+
     /// Pictures of the result, to look at: CAPTIONS_SHOTS=folder CAPTIONS_PICTURE=file scripts/test.sh --filter shots
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CAPTIONS_SHOTS"] != nil)) func shots() throws {
         let env = ProcessInfo.processInfo.environment, out = URL(fileURLWithPath: env["CAPTIONS_SHOTS"]!)

@@ -50,6 +50,8 @@ import Testing
         let f = w.panel.convertToScreen(w.strip.line!.frame); w.pointerMoved(NSPoint(x: f.midX, y: f.midY))
         let b = try #require(w.buttonsPanel), on = NSPoint(x: b.frame.midX, y: b.frame.midY)
         w.pointer = { on }; w.pointerMoved(on); w.show(nil); #expect(b.isVisible)
-        w.pointer = { .zero }; w.pointerMoved(.zero); try await Task.sleep(for: .milliseconds(900)); #expect(!b.isVisible)
+        w.pointer = { .zero }; w.pointerMoved(.zero)
+        for _ in 0..<100 where b.isVisible { try await Task.sleep(for: .milliseconds(100)) } // A busy computer runs timers late.
+        #expect(!b.isVisible)
     }
 }

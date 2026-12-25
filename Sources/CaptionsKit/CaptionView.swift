@@ -95,7 +95,14 @@ final class LineView: NSView {
         if made.width > maxWidth {
             let widest = made.views.map(\.advance).max() ?? 1
             let scale = min(max(maxWidth / made.width, 0.6), maxWidth / widest) * 0.99
-            made = build(max(8, style.size * scale))
+            var size = max(8, style.size * scale)
+            made = build(size)
+            // Letters do not shrink exactly in step with the font size, so measure again.
+            for _ in 0..<4 {
+                guard let widest = made.views.map(\.advance).max(), widest > maxWidth, size > 4 else { break }
+                size *= maxWidth / widest * 0.98
+                made = build(size)
+            }
         }
         words = made.views
         var rows: [Range<Int>] = [], start = 0, width = 0.0, widths: [Double] = []
