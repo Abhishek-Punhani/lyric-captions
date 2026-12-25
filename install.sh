@@ -100,7 +100,7 @@ linux_packages() { # The command that installs what is missing, for this kind of
     if have apt-get; then echo "sudo apt install python3 libx11-6 libxfixes3 libxrandr2 libcairo2 libpangocairo-1.0-0 libglib2.0-0"
     elif have dnf; then echo "sudo dnf install python3 libX11 libXfixes libXrandr cairo pango glib2"
     elif have pacman; then echo "sudo pacman -S --needed python libx11 libxfixes libxrandr cairo pango glib2"
-    elif have zypper; then echo "sudo zypper install python3 libX11-6 libXfixes3 libXrandr2 libcairo2 libpangocairo-1_0-0 libgio-2_0-0"
+    elif have zypper; then echo "sudo zypper install python3 libX11-6 libXfixes3 libXrandr2 libcairo2 libpango-1_0-0 libgio-2_0-0"
     else echo "your package manager: Python 3.9+, libX11, libXfixes, libXrandr, Cairo, Pango and GLib"; fi
 }
 
