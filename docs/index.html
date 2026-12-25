@@ -27,20 +27,20 @@ p{margin:0;text-wrap:pretty}a{color:inherit}button,input,select{font:inherit;col
 .wrap{width:100%;max-width:1280px;margin-inline:auto;padding-inline:clamp(18px,3vw,32px)}
 section{padding-block:clamp(64px,8vw,104px)}section:not(.hero)+section{padding-top:0}
 
-header{position:fixed;inset:0 0 auto;z-index:9;background:rgba(20,28,48,.45);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+header{position:fixed;inset:0 0 auto;z-index:9;background:rgba(16,18,38,.5);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px}
 .brand{font:600 clamp(21px,2.4vw,30px)/1 var(--serif);text-decoration:none;white-space:nowrap}
 nav{display:flex;gap:26px;font:500 18px/1 var(--serif)}nav a{text-decoration:none;color:rgba(255,255,255,.9);padding-block:14px}nav a:hover{color:#fff;text-decoration:underline;text-underline-offset:6px}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:8px;border:0;background:var(--navy);color:#fff;font-weight:500;font-size:15px;text-decoration:none;white-space:nowrap;cursor:pointer}.btn:hover{background:#1a2744}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;border-radius:8px;border:0;background:var(--navy);color:#fff;font-weight:500;font-size:15px;text-decoration:none;white-space:nowrap;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}.btn:hover{background:#1a2744}
 .pill{border-radius:99px;background:linear-gradient(90deg,#1e1e3f,#2b6cb0);box-shadow:0 10px 30px -12px rgba(43,108,176,.7),inset 0 0 0 1px rgba(255,255,255,.1)}.pill:hover{background:linear-gradient(90deg,#2a2a55,#347fce)}
 .ghost{border-radius:99px;background:none;border:1px solid rgba(255,255,255,.25)}.ghost:hover{background:rgba(255,255,255,.08)}
 
 .hero{position:relative;min-height:min(100svh,1080px);padding:0;display:grid;grid-template-rows:auto 1fr;overflow:hidden;isolation:isolate}
-.hero::before{content:"";position:absolute;inset:0;z-index:-2;background:url(skyline.jpg) 50% 62%/cover}
-.hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to bottom,rgba(11,18,32,.62) 0,rgba(11,18,32,.3) 42%,transparent 60%,rgba(10,10,10,.35) 82%,var(--bg) 100%)}
-.hero .top{padding-top:clamp(104px,15vh,150px);text-align:center;display:grid;justify-items:center;gap:18px}
+.hero::before{content:"";position:absolute;inset:0;z-index:-2;background:url(hero.svg) 50% 30%/cover}
+.hero::after{content:"";position:absolute;inset:auto 0 0;height:120px;z-index:-1;background:linear-gradient(transparent,var(--bg))}
+.hero .top{padding-top:clamp(96px,12vh,130px);text-align:center;display:grid;justify-items:center;gap:18px}
 .hero h1{font-size:clamp(38px,5.4vw,64px);font-weight:500;line-height:1.08;text-shadow:0 2px 18px rgba(11,18,32,.45)}
-.hero .top p{max-width:620px;text-wrap:balance;font-size:clamp(17px,1.5vw,19px);color:rgba(255,255,255,.94);text-shadow:0 1px 10px rgba(11,18,32,.7)}
+.hero .top p{max-width:640px;text-wrap:balance;font-size:clamp(17px,1.5vw,19px);color:rgba(255,255,255,.94);text-shadow:0 1px 10px rgba(11,18,32,.7)}
 .cmd{display:flex;align-items:center;gap:8px;max-width:100%;padding:6px 6px 6px 18px;border-radius:12px;background:rgba(9,13,24,.86);border:1px solid rgba(255,255,255,.16);text-align:left}
 .cmd code{overflow-x:auto;white-space:nowrap;font:14px/2.4 ui-monospace,SFMono-Regular,Menlo,monospace;scrollbar-width:none}.cmd code::-webkit-scrollbar{display:none}
 .cmd button{flex:none;min-width:76px}
@@ -52,7 +52,7 @@ nav{display:flex;gap:26px;font:500 18px/1 var(--serif)}nav a{text-decoration:non
 .cap.hl .on{color:var(--hot,var(--gold))}.cap.hl .now{transform:scale(1.09)}
 .cap small{font-size:.56em;font-weight:600}
 .cap.in>*{animation:rise .35s ease-out}@keyframes rise{from{opacity:0;transform:translateY(.35em)}}
-.hero .cap{align-self:end;--size:clamp(21px,4.1vw,54px);padding:32px 16px clamp(76px,13vh,130px)}
+.hero .cap{align-self:end;--size:clamp(21px,4.1vw,54px);padding:32px 16px clamp(64px,10vh,100px)}
 
 .head{max-width:760px;margin:0 auto clamp(32px,4vw,48px);text-align:center;display:grid;gap:12px;justify-items:center}
 .head h2{font-size:clamp(29px,3.4vw,40px);line-height:1.15}.head p{color:var(--muted);text-wrap:balance}
@@ -64,7 +64,7 @@ nav{display:flex;gap:26px;font:500 18px/1 var(--serif)}nav a{text-decoration:non
 .card h3{font-size:20px;margin-bottom:8px}.card p{color:var(--muted);font-size:15px}
 
 .play{display:grid;grid-template-columns:minmax(0,1fr) 300px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--card)}
-.screen{position:relative;min-height:440px;background:linear-gradient(rgba(10,14,25,.15),rgba(10,14,25,.35)),url(skyline.jpg) 50% 78%/cover;overflow:hidden}
+.screen{position:relative;min-height:440px;background:url(waves.svg) 50% 100%/cover;overflow:hidden}
 .screen .cap{position:absolute;inset-inline:12px;top:var(--y,82%);transform:translateY(-50%)}
 .ctl{padding:26px;display:grid;gap:18px;align-content:center}
 .ctl label{display:grid;gap:6px;font-size:14px;color:#d4d4d4}.ctl .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -91,12 +91,13 @@ nav{display:flex;gap:26px;font:500 18px/1 var(--serif)}nav a{text-decoration:non
 details{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:18px 32px 18px 0;font-weight:500;position:relative;list-style:none}summary::-webkit-details-marker{display:none}
 summary::after{content:"+";position:absolute;right:4px;top:14px;font-size:22px;color:var(--muted)}details[open] summary::after{content:"\2013"}
 details p{color:var(--muted);padding-bottom:20px;max-width:68ch}
-.cta{position:relative;overflow:hidden;padding:clamp(28px,4vw,48px);border:1px solid var(--line);border-radius:18px;background:radial-gradient(700px circle at 100% -20%,rgba(43,108,176,.32),transparent 65%),radial-gradient(600px circle at 0 120%,rgba(249,146,110,.2),transparent 60%),rgba(255,255,255,.03)}
+.cta{position:relative;overflow:hidden;padding:clamp(28px,4vw,48px);border:1px solid var(--line);border-radius:18px;background:radial-gradient(700px circle at 100% -20%,rgba(125,63,95,.45),transparent 65%),radial-gradient(600px circle at 0 120%,rgba(224,122,95,.28),transparent 60%),rgba(255,255,255,.03)}
 .cta h2{font-size:clamp(27px,3vw,36px)}.cta p{margin:10px 0 24px;color:rgba(255,255,255,.85);max-width:60ch}.cta div{display:flex;flex-wrap:wrap;gap:12px}
 footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-block:40px;text-align:center;color:rgba(255,255,255,.75);font-size:14px}footer p{max-width:72ch;margin-inline:auto}footer p+p{margin-top:12px}
 @media(max-width:1000px){.cards{grid-template-columns:1fr 1fr}.play{grid-template-columns:1fr}.screen{min-height:340px}.keys{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:760px){nav{display:none}.steps{grid-template-columns:1fr}.hero::before{background-position:52% 60%}}
-@media(max-width:520px){.cards{grid-template-columns:1fr}.keys{grid-template-columns:1fr 1fr}.hero .cap,.screen .cap{--size:min(var(--want,22px),5.1vw)}.cmd code{font-size:13px}.rows figure{width:280px}}
+@media(max-width:760px){nav{display:none}.steps{grid-template-columns:1fr}}
+@media(max-width:520px){.hero .top{padding-top:88px;gap:14px}.cards{grid-template-columns:1fr}.keys{grid-template-columns:1fr 1fr}.hero .cap,.screen .cap{--size:min(var(--want,22px),5.1vw)}.cmd code{font-size:13px}.rows figure{width:280px}}
+@media(max-height:700px){.hero .fine{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rows div{animation:none}.rows{overflow-x:auto}.cap.in>*{animation:none}.cap span{transition:none}}
 </style>
 </head>
@@ -111,7 +112,7 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
 <section class="hero">
   <div class="top wrap">
     <h1>Your music, captioned.</h1>
-    <p>Live lyrics for the song playing in Spotify, in one clear line over whatever you are doing. Free and open source, for macOS and Linux.</p>
+    <p>Live lyrics for the song playing in Spotify, over whatever you are doing. Free and open source, for macOS and Linux.</p>
     <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.sh | sh</code><button class="btn" type="button">Copy</button></div>
     <p class="fine">macOS 14 or later, or Linux with Python 3.9. No account, no tracking.</p>
   </div>
