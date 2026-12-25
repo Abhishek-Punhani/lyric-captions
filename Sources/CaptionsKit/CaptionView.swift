@@ -1,0 +1,215 @@
+import AppKit
+import LyricsCore
+
+/// One word with an outline. It redraws only when its colour changes; movement is done by layers.
+final class WordView: NSView {
+    private let string: String, font: NSFont, style: CaptionStyle
+    private let inset: Double
+    var isLit = false { didSet { if isLit != oldValue { needsDisplay = true } } }
+    let advance: Double
+
+    init(_ s: String, font: NSFont, style: CaptionStyle) {
+        string = s; self.font = font; self.style = style
+        inset = (style.outlineWidth + 8).rounded(.up)
+        let size = (s as NSString).size(withAttributes: [.font: font])
+        advance = size.width
+        super.init(frame: NSRect(x: 0, y: 0, width: size.width.rounded(.up) + inset * 2, height: size.height.rounded(.up) + inset * 2))
+        wantsLayer = true
+        layer?.masksToBounds = false
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Puts the word's text box, not its padding, at `x`.
+    func place(x: Double, y: Double) { setFrameOrigin(NSPoint(x: x - inset, y: y - inset)) }
+    var textHeight: Double { frame.height - inset * 2 }
+
+    override func draw(_ dirty: NSRect) {
+        let at = NSPoint(x: inset, y: inset), c = NSGraphicsContext.current!.cgContext
+        c.setLineJoin(.round)
+        if style.outlineWidth > 0 || style.shadow {
+            c.saveGState()
+            if style.shadow { c.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 5, color: NSColor.black.withAlphaComponent(0.75).cgColor) }
+            // A stroke is centred on the letter's edge, so twice the width shows outside it.
+            let color = NSColor(hex: style.outlineWidth > 0 ? style.outline : style.text)
+            (string as NSString).draw(at: at, withAttributes: [.font: font, .foregroundColor: color, .strokeColor: color,
+                                                               .strokeWidth: -style.outlineWidth * 2 / font.pointSize * 100])
+            c.restoreGState()
+        }
+        (string as NSString).draw(at: at, withAttributes: [.font: font, .foregroundColor: NSColor(hex: isLit ? style.highlight : style.text)])
+    }
+
+    /// Scales around the middle of the word; AppKit fixes a view layer's anchor at its corner.
+    func pop(from: Double, peak: Double = 1.12, _ duration: Double) {
+        guard let layer else { return }
+        func scaled(_ s: Double) -> CATransform3D {
+            let dx = bounds.width / 2, dy = bounds.height / 2
+            return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), s, s, 1), -dx, -dy, 0)
+        }
+        let a = CAKeyframeAnimation(keyPath: "transform")
+        a.values = [scaled(from), scaled(peak), scaled(1)].map { NSValue(caTransform3D: $0) }
+        a.keyTimes = [0, 0.45, 1]
+        a.duration = duration
+        a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        layer.add(a, forKey: "pop")
+    }
+}
+
+/// A whole line on one row.
+final class LineView: NSView {
+    private(set) var words: [WordView] = []
+    private(set) var pages: [Range<Int>] = []
+    let style: CaptionStyle
+    private let calm: Bool
+    private var current = -1
+
+    init(_ caption: Caption, style: CaptionStyle, maxWidth: Double, calm: Bool) {
+        self.style = style; self.calm = calm
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        let texts = caption.words.map { style.capitals ? $0.localizedUppercase : $0 }
+        let spaced = !caption.words.contains { $0.unicodeScalars.contains(where: WordTiming.isUnspaced) }
+        func build(_ size: Double) -> (views: [WordView], gap: Double, width: Double) {
+            let f = style.nsFont(size), gap = spaced ? (" " as NSString).size(withAttributes: [.font: f]).width : 0
+            let v = texts.map { WordView($0, font: f, style: style) }
+            return (v, gap, v.reduce(0) { $0 + $1.advance } + gap * Double(max(0, v.count - 1)))
+        }
+        // One row always: a long lyric gets smaller letters, down to 60%. An even longer one is split
+        // into pages that follow the singing, and only one page shows at a time.
+        var made = build(style.size)
+        if made.width > maxWidth {
+            let widest = made.views.map(\.advance).max() ?? 1
+            let scale = min(max(maxWidth / made.width, 0.6), maxWidth / widest) * 0.99
+            made = build(max(8, style.size * scale))
+        }
+        words = made.views
+        var rows: [Range<Int>] = [], start = 0, width = 0.0, widths: [Double] = []
+        for (i, w) in words.enumerated() {
+            if i > start, width + made.gap + w.advance > maxWidth { rows.append(start..<i); widths.append(width); start = i; width = 0 }
+            width += (i > start ? made.gap : 0) + w.advance
+        }
+        rows.append(start..<words.count); widths.append(width)
+        pages = rows
+        let pad = 18.0, height = (words.first?.textHeight ?? 0) + 12
+        frame.size = NSSize(width: (widths.max() ?? 0) + pad * 2, height: height)
+        let rightToLeft = texts.joined().unicodeScalars.first { $0.properties.isAlphabetic }.map { (0x0590...0x08FF).contains($0.value) } ?? false
+        for (row, width) in zip(rows, widths) {
+            var x = rightToLeft ? (frame.width + width) / 2 : (frame.width - width) / 2
+            for w in words[row] {
+                if rightToLeft { x -= w.advance }
+                w.place(x: x, y: 6)
+                x += rightToLeft ? -made.gap : w.advance + made.gap
+                addSubview(w)
+            }
+        }
+        if style.box > 0 {
+            layer?.backgroundColor = NSColor.black.withAlphaComponent(style.box).cgColor
+            layer?.cornerRadius = 10
+        }
+        for (i, w) in words.enumerated() where style.motion == .pop || !pages[0].contains(i) { w.alphaValue = 0 }
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func sing(_ index: Int) {
+        guard index != current else { return }
+        let forward = index > current
+        current = index
+        let page = pages.first { $0.contains(index) } ?? 0..<0
+        for (i, w) in words.enumerated() {
+            guard page.contains(i) else { w.alphaValue = 0; continue }
+            if style.motion != .pop { w.alphaValue = 1 }
+            switch style.motion {
+            case .karaoke:
+                w.isLit = i <= index
+                if i == index, forward, !calm { w.pop(from: 1, peak: 1.06, 0.28) }
+            case .pop:
+                let hidden = w.alphaValue == 0
+                w.alphaValue = i <= index ? 1 : 0
+                w.isLit = i == index
+                if i <= index, hidden, !calm { w.pop(from: 0.55, 0.26) }
+            default: break
+            }
+        }
+    }
+
+    func enter() {
+        guard !calm, style.motion != .none, let layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0; fade.duration = 0.22
+        layer.add(fade, forKey: "in")
+        if style.motion != .fade {
+            let rise = CABasicAnimation(keyPath: "transform.translation.y")
+            rise.fromValue = -(style.motion == .slide ? frame.height * 0.7 : 10); rise.duration = 0.26
+            rise.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(rise, forKey: "rise")
+        }
+    }
+
+    func leave(atOnce: Bool = false) {
+        guard !atOnce, !calm, style.motion != .none, let layer else { return removeFromSuperview() }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.removeFromSuperview() } }
+        layer.opacity = 0
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 1; a.toValue = 0; a.duration = 0.16
+        layer.add(a, forKey: "out")
+        CATransaction.commit()
+    }
+}
+
+/// The strip across the display that holds the line.
+final class StripView: NSView {
+    private(set) var line: LineView?
+    private(set) var sub: LineView?
+    var onDrag: ((NSPoint) -> Void)?
+    private var grab: NSPoint?
+    var isMoving = false { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ new: LineView?, x: Double, atOnce: Bool = false) {
+        line?.leave(atOnce: atOnce)
+        line = new
+        translate(nil, x: x, atOnce: atOnce)
+        guard let new else { return }
+        put(new, x: x)
+        addSubview(new)
+        new.enter()
+    }
+    /// The translation, under the lyric line.
+    func translate(_ new: LineView?, x: Double, atOnce: Bool = false) {
+        sub?.leave(atOnce: atOnce)
+        sub = new
+        guard let new, let line else { return }
+        let left = min(max(bounds.width * x - new.frame.width / 2, 8), max(8, bounds.width - new.frame.width - 8))
+        new.setFrameOrigin(NSPoint(x: left.rounded(), y: (line.frame.minY - new.frame.height + 6).rounded()))
+        addSubview(new)
+        new.enter()
+        needsDisplay = true
+    }
+    func put(_ l: LineView, x: Double) {
+        let left = min(max(bounds.width * x - l.frame.width / 2, 8), max(8, bounds.width - l.frame.width - 8))
+        l.setFrameOrigin(NSPoint(x: left.rounded(), y: ((bounds.height - l.frame.height) / 2).rounded()))
+        needsDisplay = true
+    }
+
+    override func draw(_ dirty: NSRect) {
+        guard isMoving, let line else { return }
+        let p = NSBezierPath(roundedRect: line.frame.union(sub?.frame ?? line.frame).insetBy(dx: -4, dy: -4), xRadius: 12, yRadius: 12)
+        NSColor.black.withAlphaComponent(0.35).setFill(); p.fill()
+        NSColor.controlAccentColor.setStroke(); p.lineWidth = 2; p.stroke()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { isMoving && line?.frame.contains(point) == true ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with e: NSEvent) {
+        guard let line else { return }
+        grab = NSPoint(x: e.locationInWindow.x - line.frame.midX, y: e.locationInWindow.y - line.frame.midY)
+    }
+    override func mouseDragged(with e: NSEvent) {
+        guard let grab, let window else { return }
+        let p = window.convertPoint(toScreen: e.locationInWindow)
+        onDrag?(NSPoint(x: p.x - grab.x, y: p.y - grab.y))
+    }
+    override func mouseUp(with e: NSEvent) { grab = nil }
+}
