@@ -7,5 +7,7 @@
 	<key>com.apple.security.network.client</key><true/>
 	<!-- The link to our Chrome extension, on 127.0.0.1 only. -->
 	<key>com.apple.security.network.server</key><true/>
+	<!-- Fonts and pictures that you choose in the Open window. -->
+	<key>com.apple.security.files.user-selected.read-only</key><true/>
 </dict>
 </plist>

@@ -74,7 +74,7 @@ private let typed = ["aaj subah main bazaar gaya tha", "aur do kilo aam laya mai
             #expect(sub.maxY <= line.minY + 7 && sub.minY >= 0 && w.panel.frame.minY + sub.minY >= w.screen!.frame.minY)
         }
         // Changing the layout must not leave a ghost of the old line behind.
-        w.hasMeanings = false; #expect(w.strip.subviews.count == 1 && w.strip.sub == nil); w.hasMeanings = true
+        w.hasMeanings = false; #expect(w.strip.subviews.count == 3 && w.strip.sub == nil); w.hasMeanings = true
         w.explain(String(repeating: "endless ", count: 200)); #expect(w.strip.sub!.pages.count == 1 && w.strip.sub!.frame.width <= w.panel.frame.width)
         w.show(Caption(id: 2, words: ["next"])); #expect(w.strip.sub == nil) // Never the old meaning under a new line.
         w.panel.orderOut(nil)

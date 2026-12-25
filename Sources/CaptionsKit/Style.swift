@@ -26,9 +26,14 @@ struct CaptionStyle: Codable, Equatable, Sendable {
     var text = "#FFFFFF", highlight = "#FFD84D", outline = "#000000"
     var outlineWidth = 3.0
     var shadow = true
-    var box = 0.0 // Opacity of the background box; 0 is no background.
+    var box = 0.0, boxColor = "#000000" // Opacity and colour of the panel; 0 is no colour.
+    var image = "", imageOpacity = 1.0 // A picture in the app's folder, used instead of the colour.
+    var imageX = 0.5, imageY = 0.5 // Which part of a picture shows when it is bigger than the panel.
+    var panelWidth = 0.0 // Share of the display; 0 fits the words.
+    var border = 0.0, borderColor = "#FFFFFF", corner = 10.0 // Points. The border is inside the panel's edge.
     var motion = CaptionMotion.karaoke
     var x = 0.5, y = 0.1
+    var island = false, islandSize = 15.0 // Small lyrics around the notch, instead of the floating line.
     var display = ""
     var subText = "#FFFFFF", subSize = 0.6 // The translation: colour, and size compared with the lyrics.
     var lead = 0.15
@@ -39,8 +44,17 @@ struct CaptionStyle: Codable, Equatable, Sendable {
         func fit(_ v: Double, _ r: ClosedRange<Double>, _ d: Double) -> Double { v.isFinite ? min(max(v, r.lowerBound), r.upperBound) : d }
         s.size = fit(size, 16...120, 40); s.outlineWidth = fit(outlineWidth, 0...10, 3); s.box = fit(box, 0...1, 0)
         s.x = fit(x, 0...1, 0.5); s.y = fit(y, 0.02...0.98, 0.1); s.lead = fit(lead, -5...5, 0.15); s.subSize = fit(subSize, 0.3...1, 0.6)
+        s.islandSize = fit(islandSize, 11...28, 15).rounded()
+        s.border = fit(border, 0...20, 0).rounded(); s.corner = fit(corner, 0...60, 10).rounded()
+        s.imageOpacity = fit(imageOpacity, 0.05...1, 1); s.imageX = fit(imageX, 0...1, 0.5); s.imageY = fit(imageY, 0...1, 0.5)
+        if image.contains("/") || image.hasPrefix(".") { s.image = "" }
+        s.panelWidth = fit(panelWidth, 0...1, 0)
+        // A picture needs a steady panel. One that followed the words would jump with every line.
+        if !s.image.isEmpty, s.panelWidth == 0 { s.panelWidth = 0.6 }
+        if s.panelWidth > 0 { s.panelWidth = max(0.2, s.panelWidth) }
         return s
     }
+    var hasPanel: Bool { box > 0 || border > 0 || !image.isEmpty }
 
     /// Settings saved by an older version lack the newer entries. Those get their standard values,
     /// and everything the user chose stays.
@@ -54,7 +68,7 @@ struct CaptionStyle: Codable, Equatable, Sendable {
     }
 
     func nsFont(_ size: Double) -> NSFont {
-        let base = font.isEmpty ? NSFont.systemFont(ofSize: size, weight: bold ? .heavy : .medium) : (NSFont(name: font, size: size) ?? .systemFont(ofSize: size))
+        let base = font.isEmpty ? NSFont.systemFont(ofSize: size, weight: bold ? .heavy : .medium) : (NSFont(name: font, size: size) ?? NSFontManager.shared.font(withFamily: font, traits: [], weight: 5, size: size) ?? .systemFont(ofSize: size))
         guard !font.isEmpty, bold else { return base }
         return NSFontManager.shared.convert(base, toHaveTrait: .boldFontMask)
     }

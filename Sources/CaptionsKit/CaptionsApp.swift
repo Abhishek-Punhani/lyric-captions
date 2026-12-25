@@ -34,6 +34,8 @@ public final class CaptionsApp: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     public func applicationDidFinishLaunching(_ n: Notification) {
+        Extras.shared.loadFonts(); info.fonts = Extras.shared.fonts.keys.sorted()
+        Extras.shared.removePictures(except: settings.style.image)
         window = CaptionWindow(settings: settings)
         engine = CaptionEngine { [weak self] track in
             guard let self else { return .missing }
@@ -57,8 +59,9 @@ public final class CaptionsApp: NSObject, NSApplicationDelegate, NSMenuDelegate,
         engine.onStatus = { [weak self] in self?.update() }
         link.onState = { [weak self] in self?.engine.apply($0) }
         link.onStatus = { [weak self] in self?.update() }
+        window.second = { [weak self] in self?.engine.position ?? 0 }
         window.onPress = { [weak self] in self?.link.press($0) }
-        settings.onChange = { [weak self] in guard let self else { return }; self.engine.lead = self.settings.style.checked.lead; self.window.rebuild() }
+        settings.onChange = { [weak self] in guard let self else { return }; self.engine.lead = self.settings.style.checked.lead; if self.settings.style.island { self.window.isMoving = false }; self.window.rebuild() }
         settings.onOnline = { [weak self] in self?.engine.search() }
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -132,6 +135,7 @@ public final class CaptionsApp: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func update() {
         window.isPlaying = engine.isPlaying
+        window.song = engine.track.map { Song(title: $0.title, artist: $0.artist, duration: $0.duration) }
         let song = engine.track.map { [$0.title, $0.artist].filter { !$0.isEmpty }.joined(separator: " · ") } ?? ""
         info.good = false
         if let p = link.problem { info.text = p }
@@ -170,7 +174,8 @@ public final class CaptionsApp: NSObject, NSApplicationDelegate, NSMenuDelegate,
         menu.addItem(.separator())
         add("Show Lyrics", #selector(toggle), on: settings.captionsOn, keys: .captions)
         add("Show English Translation", #selector(toggleTranslation), on: settings.translate, keys: .translation)
-        add(window.isMoving ? "Finish Moving" : "Move Captions", #selector(move))
+        add("Island at the Top", #selector(toggleIsland), on: settings.style.island)
+        if !settings.style.island { add(window.isMoving ? "Finish Moving" : "Move Captions", #selector(move)) }
         add("Open My Lyrics Folder", #selector(openOwn))
         add("Settings…", #selector(openSettings), ",")
         menu.addItem(.separator())
@@ -182,6 +187,7 @@ public final class CaptionsApp: NSObject, NSApplicationDelegate, NSMenuDelegate,
     @objc private func previous() { link.press(.previous) }
     @objc private func toggle() { settings.captionsOn.toggle() }
     @objc private func toggleTranslation() { settings.translate.toggle() }
+    @objc private func toggleIsland() { settings.style.island.toggle() }
     @objc private func move() { window.isMoving.toggle() }
     @objc private func openOwn() {
         try? FileManager.default.createDirectory(at: ownLyrics, withIntermediateDirectories: true)

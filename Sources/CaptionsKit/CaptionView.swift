@@ -62,6 +62,21 @@ final class LineView: NSView {
     private let calm: Bool
     private var current = -1
 
+    /// The height of a line in full-size letters.
+    static func height(_ s: CaptionStyle) -> Double { ("Ag" as NSString).size(withAttributes: [.font: s.nsFont(s.size)]).height.rounded(.up) + 12 }
+
+    /// One piece of text, so it only shrinks; very long ones end in dots.
+    static func oneRow(_ text: String, style: CaptionStyle, maxWidth: Double, calm: Bool) -> LineView {
+        var words = text.split(separator: " ").map(String.init)
+        var view = LineView(Caption(id: 0, words: words), style: style, maxWidth: maxWidth, calm: calm)
+        while view.pages.count > 1, words.count > 1 {
+            words = Array(words[view.pages[0].dropLast()]); if words.isEmpty { break }
+            words[words.count - 1] += "…"
+            view = LineView(Caption(id: 0, words: words), style: style, maxWidth: maxWidth, calm: calm)
+        }
+        return view
+    }
+
     init(_ caption: Caption, style: CaptionStyle, maxWidth: Double, calm: Bool) {
         self.style = style; self.calm = calm
         super.init(frame: .zero)
@@ -101,10 +116,6 @@ final class LineView: NSView {
                 x += rightToLeft ? -made.gap : w.advance + made.gap
                 addSubview(w)
             }
-        }
-        if style.box > 0 {
-            layer?.backgroundColor = NSColor.black.withAlphaComponent(style.box).cgColor
-            layer?.cornerRadius = 10
         }
         for (i, w) in words.enumerated() where style.motion == .pop || !pages[0].contains(i) { w.alphaValue = 0 }
     }
@@ -164,16 +175,23 @@ final class StripView: NSView {
     var onDrag: ((NSPoint) -> Void)?
     private var grab: NSPoint?
     var isMoving = false { didSet { needsDisplay = true } }
+    let backdrop = BackdropView(frame: .zero)
+    /// The look of the panel, and the room under the line for a translation. Set before `show`.
+    var panel = CaptionStyle(), subRoom = 0.0
+    /// Everything that is on screen: the panel, or only the words.
+    let island = IslandView(frame: .zero)
+    var area: NSRect? { !island.isHidden ? island.frame.intersection(bounds) : line.map { l in panel.hasPanel ? backdrop.frame : l.frame.union(sub?.frame ?? l.frame) } }
 
-    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true }
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; backdrop.alphaValue = 0; addSubview(backdrop); addSubview(island) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     func show(_ new: LineView?, x: Double, atOnce: Bool = false) {
         line?.leave(atOnce: atOnce)
         line = new
         translate(nil, x: x, atOnce: atOnce)
-        guard let new else { return }
+        guard let new else { return placePanel(atOnce: atOnce) }
         put(new, x: x)
+        placePanel(atOnce: atOnce)
         addSubview(new)
         new.enter()
     }
@@ -181,26 +199,51 @@ final class StripView: NSView {
     func translate(_ new: LineView?, x: Double, atOnce: Bool = false) {
         sub?.leave(atOnce: atOnce)
         sub = new
-        guard let new, let line else { return }
-        let left = min(max(bounds.width * x - new.frame.width / 2, 8), max(8, bounds.width - new.frame.width - 8))
-        new.setFrameOrigin(NSPoint(x: left.rounded(), y: (line.frame.minY - new.frame.height + 6).rounded()))
+        guard let new, let line else { return placePanel(atOnce: atOnce) }
+        new.setFrameOrigin(NSPoint(x: left(new.frame.width, x), y: (line.frame.minY - new.frame.height + 6).rounded()))
+        placePanel(atOnce: atOnce)
         addSubview(new)
         new.enter()
         needsDisplay = true
     }
     func put(_ l: LineView, x: Double) {
-        let left = min(max(bounds.width * x - l.frame.width / 2, 8), max(8, bounds.width - l.frame.width - 8))
-        l.setFrameOrigin(NSPoint(x: left.rounded(), y: ((bounds.height - l.frame.height) / 2).rounded()))
+        l.setFrameOrigin(NSPoint(x: left(l.frame.width, x), y: ((bounds.height - l.frame.height) / 2).rounded()))
         needsDisplay = true
+    }
+    private var fixedWidth: Double? { panel.hasPanel && panel.panelWidth > 0 ? min((bounds.width * panel.panelWidth).rounded(), bounds.width - 16) : nil }
+    /// The left edge that keeps a line, and the panel around it, on the display.
+    private func left(_ width: Double, _ x: Double) -> Double {
+        let whole = fixedWidth ?? width + (panel.hasPanel ? panel.border * 2 : 0)
+        return (edge(whole, x) + (whole - width) / 2).rounded(.down)
+    }
+    private func edge(_ whole: Double, _ x: Double) -> Double { min(max(bounds.width * x - whole / 2, 8), max(8, bounds.width - whole - 8)).rounded() }
+    private func placePanel(atOnce: Bool) {
+        let on = panel.hasPanel && line != nil
+        if on, let line {
+            var r = line.frame
+            if let sub { r = r.union(sub.frame) }
+            if let w = fixedWidth {
+                // Always the same size, so a picture stays still from line to line.
+                let h = max(line.frame.height, LineView.height(panel))
+                r = r.union(NSRect(x: r.minX, y: bounds.midY - h / 2 - subRoom, width: 1, height: h + subRoom).insetBy(dx: 0, dy: -1).integral)
+                r.origin.x = edge(w, panel.x) + panel.border; r.size.width = w - panel.border * 2
+            }
+            backdrop.style = panel
+            backdrop.frame = r.integral.insetBy(dx: -panel.border, dy: -panel.border)
+        }
+        let alpha = on ? 1.0 : 0
+        guard backdrop.alphaValue != alpha || atOnce else { return }
+        if atOnce || panel.motion == .none { backdrop.alphaValue = alpha }
+        else { NSAnimationContext.runAnimationGroup { $0.duration = 0.2; backdrop.animator().alphaValue = alpha } }
     }
 
     override func draw(_ dirty: NSRect) {
         guard isMoving, let line else { return }
-        let p = NSBezierPath(roundedRect: line.frame.union(sub?.frame ?? line.frame).insetBy(dx: -4, dy: -4), xRadius: 12, yRadius: 12)
+        let p = NSBezierPath(roundedRect: (area ?? line.frame).insetBy(dx: -4, dy: -4), xRadius: 12, yRadius: 12)
         NSColor.black.withAlphaComponent(0.35).setFill(); p.fill()
         NSColor.controlAccentColor.setStroke(); p.lineWidth = 2; p.stroke()
     }
-    override func hitTest(_ point: NSPoint) -> NSView? { isMoving && line?.frame.contains(point) == true ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { isMoving && area?.contains(point) == true ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) {
         guard let line else { return }

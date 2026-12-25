@@ -39,7 +39,7 @@ final class CaptionWindow {
     private(set) var opacity = 1.0 { didSet { panel.animator().alphaValue = opacity } }
     var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
     private var pausedAt = -Double.infinity
-    var isPlaying = false { didSet { if isPlaying != oldValue { pausedAt = now(); dim(); buttonState.playing = isPlaying } } }
+    var isPlaying = false { didSet { if isPlaying != oldValue { pausedAt = now(); dim(); if !strip.island.isHidden { strip.island.run(isPlaying, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }; buttonState.playing = isPlaying } } }
     let buttonState = ButtonState()
     var onPress: ((PlayerButton) -> Void)? { didSet { buttonState.press = onPress } }
 
@@ -66,7 +66,15 @@ final class CaptionWindow {
         }
     }
 
-    var screen: NSScreen? { NSScreen.screens.first { $0.captionID == settings.style.display } ?? NSScreen.screens.first }
+    var screen: NSScreen? {
+        NSScreen.screens.first { $0.captionID == settings.style.display }
+            ?? (settings.style.island ? NSScreen.screens.first { $0.safeAreaInsets.top > 0 } : nil) ?? NSScreen.screens.first
+    }
+    /// The song, for the island. It shows even when there are no lyrics.
+    var song: Song? { didSet { if song != oldValue, settings.style.island { rebuild() } } }
+    var second: () -> Double = { 0 }
+    /// Tests can ask for another notch than this Mac has.
+    var notch: @MainActor (NSScreen) -> Notch = { Notch.of($0) }
     private var visible: Caption? { isMoving || isPreviewing ? caption ?? Self.sample : settings.captionsOn ? caption : nil }
 
     func show(_ c: Caption?, meaning m: String? = nil) { caption = c; meaning = m; word = 0; present(visible) }
@@ -74,43 +82,72 @@ final class CaptionWindow {
     func explain(_ m: String?) {
         guard m != meaning else { return }
         meaning = m
-        if strip.line != nil { addMeaning(animated: true) }
+        if strip.line != nil || strip.island.line != nil { addMeaning(animated: true) }
     }
-    private func addMeaning(animated: Bool) {
-        let text = caption == nil && hasMeanings ? "This is where the translation goes" : meaning
-        guard hasMeanings, let text, let screen else { return strip.translate(nil, x: 0) }
+    private var subStyle: CaptionStyle {
         var s = settings.style.checked
         s.size = max(12, s.size * s.subSize); s.outlineWidth *= max(0.6, s.subSize); s.text = s.subText
         s.motion = s.motion == .none ? .none : .fade; s.capitals = false
-        // One piece of text, so it only shrinks; very long ones end in dots.
+        return s
+    }
+    /// The longest a line may be: inside the panel, or almost the whole display.
+    private func room(_ s: CaptionStyle, _ screen: NSScreen) -> Double {
+        guard s.hasPanel else { return screen.frame.width * 0.94 - 36 }
+        return (s.panelWidth > 0 ? min(screen.frame.width * s.panelWidth, screen.frame.width - 16) : screen.frame.width * 0.94) - 36 - s.border * 2
+    }
+    private func addMeaning(animated: Bool) {
+        let text = caption == nil && hasMeanings ? "This is where the translation goes" : meaning
+        if settings.style.island { return strip.island.translate(hasMeanings ? text : nil, calm: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !animated) }
+        guard hasMeanings, let text, let screen else { return strip.translate(nil, x: 0) }
+        let s = subStyle, room = room(s, screen)
         let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !animated
-        var words = text.split(separator: " ").map(String.init)
-        var view = LineView(Caption(id: 0, words: words), style: s, maxWidth: screen.frame.width * 0.94 - 36, calm: calm)
-        while view.pages.count > 1, words.count > 1 {
-            words = Array(words[view.pages[0].dropLast()]); words[words.count - 1] += "…"
-            view = LineView(Caption(id: 0, words: words), style: s, maxWidth: screen.frame.width * 0.94 - 36, calm: calm)
-        }
+        let view = LineView.oneRow(text, style: s, maxWidth: room, calm: calm)
         strip.translate(view, x: s.x)
     }
-    func sing(_ i: Int) { word = i; strip.line?.sing(i) }
+    func sing(_ i: Int) { word = i; (strip.line ?? strip.island.line)?.sing(i) }
     /// After a change of look, place or display.
     func rebuild() { present(visible, animated: false) }
 
     private func present(_ c: Caption?, animated: Bool = true) {
+        if settings.style.island { return presentIsland(c, animated: animated) }
+        strip.island.hide()
         guard let c, let screen else { strip.show(nil, x: 0); watchMouse(false); return }
         let s = settings.style.checked
-        let below = hasMeanings ? s.size * (0.8 + s.subSize * 1.5) + 14 : 0
-        let height = (s.size * 2.6 + 40 + below * 2).rounded()
+        var below = hasMeanings ? s.size * (0.8 + s.subSize * 1.5) + 14 : 0
         // Near the bottom edge the pair moves up, so the translation is never cut off.
-        let middle = max(screen.frame.height * s.y, below + 4)
+        var middle = max(screen.frame.height * s.y, below + 4)
+        strip.panel = s; strip.subRoom = hasMeanings ? LineView.height(subStyle) - 6 : 0
+        let half = (max(LineView.height(s), s.size * 1.7) / 2 + s.border + 6).rounded(.up)
+        if s.hasPanel { // The whole panel stays on the display.
+            below = max(below, half + strip.subRoom)
+            middle = max(min(middle, screen.frame.height - half), half + strip.subRoom)
+        }
+        let height = max(s.size * 2.6 + 40, half * 2 + 8, s.hasPanel ? 0 : LineView.height(s) + 16).rounded() + (below * 2).rounded()
         panel.setFrame(NSRect(x: screen.frame.minX, y: (screen.frame.minY + middle - height / 2).rounded(), width: screen.frame.width, height: height), display: false)
         let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let line = LineView(c, style: s, maxWidth: screen.frame.width * 0.94 - 36, calm: calm || !animated)
+        let line = LineView(c, style: s, maxWidth: room(s, screen), calm: calm || !animated)
         strip.show(line, x: s.x, atOnce: !animated)
         line.sing(c == Self.sample ? 3 : word)
         addMeaning(animated: animated)
         panel.orderFrontRegardless()
         watchMouse(settings.hoverButtons && !isMoving)
+        dim()
+    }
+
+    private func presentIsland(_ c: Caption?, animated: Bool) {
+        if strip.line != nil { strip.show(nil, x: 0, atOnce: true) }
+        let playing = song ?? (isPreviewing ? Song(title: "Song name", artist: "Artist", duration: 215) : nil)
+        guard let playing, let screen, settings.captionsOn || isPreviewing else { strip.island.hide(); watchMouse(false); return }
+        let s = settings.style.checked, n = notch(screen), h = IslandView.tallest(s, n)
+        let frame = NSRect(x: screen.frame.minX, y: screen.frame.maxY - h, width: screen.frame.width, height: h)
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        strip.island.playing = { [weak self] in (playing, self?.song == nil ? 83 : self?.second() ?? 0) }
+        strip.island.show(c, style: s, notch: n, hasMeanings: hasMeanings, inside: strip.bounds, moving: isPlaying, calm: calm, animated: animated)
+        strip.island.line?.sing(c == Self.sample ? 3 : word)
+        addMeaning(animated: animated)
+        panel.orderFrontRegardless()
+        watchMouse(settings.hoverButtons)
         dim()
     }
 
@@ -121,7 +158,7 @@ final class CaptionWindow {
         guard !isPlaying && !isMoving && !isPreviewing else { opacity = 1; return }
         let left = 10 - (now() - pausedAt)
         guard left > 0 else { opacity = 0; return }
-        opacity = 0.45
+        opacity = settings.style.island ? 1 : 0.45 // A see-through island would show the notch.
         hidePaused = Timer.scheduledTimer(withTimeInterval: left, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.opacity = 0 } }
     }
 
@@ -136,7 +173,7 @@ final class CaptionWindow {
 
     // MARK: Buttons that appear under the pointer
 
-    private var lineOnScreen: NSRect? { strip.line.map { panel.convertToScreen($0.frame) } }
+    private var lineOnScreen: NSRect? { strip.area.map { panel.convertToScreen($0) } }
 
     private func watchMouse(_ on: Bool) {
         if !on { monitors.forEach(NSEvent.removeMonitor); monitors = []; buttons?.orderOut(nil); return }
