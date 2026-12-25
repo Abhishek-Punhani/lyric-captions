@@ -1,0 +1,882 @@
+#!/usr/bin/env python3
+"""Lyric Captions for Linux: one clear line of lyrics over every window.
+
+Needs only Python 3.9+ and libraries that every Linux desktop has (X11 or XWayland, Cairo, Pango).
+It follows Spotify's Linux app, or the web player through the Chrome extension in ../extension.
+Lyrics come from lrclib.net. MIT License.
+"""
+import base64, ctypes as C, difflib, hashlib, json, os, re, signal, socket, struct, subprocess, sys, threading, time, unicodedata
+import urllib.error, urllib.parse, urllib.request
+from bisect import bisect_right
+from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
+
+VERSION = "0.1.0"
+PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
+ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
+HOME = os.path.expanduser("~")
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "lyric-captions", "config.json")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache", "lyric-captions")
+OWN = os.path.join(os.environ.get("XDG_DATA_HOME") or HOME + "/.local/share", "lyric-captions", "lyrics")
+CONTROL = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or CACHE, "lyric-captions.sock")
+
+DEFAULTS = {
+    "font": "Sans", "size": 40, "bold": True, "capitals": False,
+    "text": "#FFFFFF", "highlight": "#FFD84D", "outline": "#000000", "outline_width": 3, "background": 0.0,
+    "x": 0.5, "y": 0.9,                 # 0 is left or top, 1 is right or bottom.
+    "early": 0.15,                      # Seconds. More shows lines sooner.
+    "animation": "highlight",           # highlight, fade or none
+    "show": True, "english_letters": True, "online": True,
+    "translate": True, "translation_size": 0.6, "translation_colour": "#FFFFFF",
+    "translation_model": "",            # An Ollama model on this computer. Empty: the first one installed.
+    "keys": {"next": "ctrl+alt+n", "previous": "ctrl+alt+b", "play-pause": "ctrl+alt+p", "translation": "ctrl+alt+t", "lyrics": "ctrl+alt+l"},
+}
+COMMANDS = tuple(DEFAULTS["keys"])
+
+
+# ---------------------------------------------------------------- settings
+
+class Settings:
+    """The settings file is read again whenever it changes, so edits show at once."""
+    def __init__(self):
+        self.stamp, self.v = None, dict(DEFAULTS)
+        self.reload()
+
+    def reload(self):
+        try: stamp = os.stat(CONFIG).st_mtime_ns
+        except OSError: stamp = 0
+        if stamp == self.stamp: return False
+        self.stamp = stamp
+        try:
+            with open(CONFIG, encoding="utf-8") as f: saved = json.load(f)
+        except (OSError, ValueError): saved = {}
+        self.v = clean_settings(saved if isinstance(saved, dict) else {})
+        return True
+
+    def save(self, **changes):
+        self.v = clean_settings({**self.v, **changes})
+        write_file(CONFIG, json.dumps(self.v, indent=2))
+        self.stamp = os.stat(CONFIG).st_mtime_ns
+
+    def __getattr__(self, k): return self.v[k]
+
+
+def clean_settings(saved):
+    out = dict(DEFAULTS)
+    limits = {"size": (12, 160), "outline_width": (0, 12), "background": (0, 1), "x": (0, 1), "y": (0.02, 0.98), "early": (-5, 5), "translation_size": (0.3, 1)}
+    for k, d in DEFAULTS.items():
+        v = saved.get(k, d)
+        if k in limits:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v: continue
+            out[k] = min(max(v, limits[k][0]), limits[k][1])
+        elif k == "keys":
+            if isinstance(v, dict): out[k] = {**d, **{a: b for a, b in v.items() if a in d and isinstance(b, str)}}
+        elif type(v) is type(d):
+            if isinstance(d, str) and d.startswith("#") and not re.fullmatch(r"#[0-9a-fA-F]{6}", v): continue
+            out[k] = v
+    if out["animation"] not in ("highlight", "fade", "none"): out["animation"] = "highlight"
+    return out
+
+
+def write_file(path, text):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as f: f.write(text)
+    os.replace(path + ".new", path)
+
+
+# ---------------------------------------------------------------- text
+
+def clean_text(s, limit=400):
+    """One display line: no control characters and no marks that could disguise text."""
+    s = "".join(" " if c == "\t" else c for c in s if c == "\t" or (unicodedata.category(c) != "Cc" and not 0x202A <= ord(c) <= 0x202E and not 0x2066 <= ord(c) <= 0x2069))
+    return " ".join(s.split())[:limit]
+
+
+STAMP = re.compile(r"\s*\[(\d{1,3}):([0-5]?\d)(?:[.:](\d{1,3}))?\]")
+
+def parse_lrc(text):
+    """[(seconds, line)], sorted. Empty when nothing is timed."""
+    if len(text) > 512 * 1024: return []
+    shift = re.search(r"^\s*\[offset:\s*([+-]?\d{1,5})\s*\]", text, re.M | re.I)
+    shift = int(shift[1]) / 1000 if shift else 0
+    out = []
+    for raw in text.splitlines():
+        raw, times = raw.lstrip("\ufeff"), []
+        while True:
+            m = STAMP.match(raw)
+            if not m: break
+            times.append(int(m[1]) * 60 + int(m[2]) + (int(m[3]) / 10 ** len(m[3]) if m[3] else 0))
+            raw = raw[m.end():]
+        line = clean_text(re.sub(r"<\d{1,3}:\d\d(?:\.\d{1,3})?>", "", raw))
+        out += [(max(0, t - shift), line) for t in times]
+        if len(out) > 3000: break
+    return sorted(out, key=lambda p: p[0])
+
+
+def ease(text):
+    """2: already in English letters. 1: Hindi, which converts well. 0: anything else."""
+    latin = hindi = other = 0
+    for c in text:
+        if not c.isalpha(): continue
+        n = ord(c)
+        if n < 0x250: latin += 1
+        elif 0x900 <= n <= 0x97F: hindi += 1
+        else: other += 1
+    total = latin + hindi + other
+    return 0 if not total else 2 if latin * 10 >= total * 8 else 1 if hindi > other else 0
+
+
+KNOWN = {unicodedata.normalize("NFD", k): v for k, v in {
+    "में": "mein", "मैं": "main", "यह": "yeh", "वह": "woh", "वो": "wo", "है": "hai", "हैं": "hain", "नहीं": "nahin", "पहला": "pehla", "पहले": "pehle", "पहली": "pehli",
+    "कहना": "kehna", "रहना": "rehna", "कहते": "kehte", "रहते": "rehte", "कहता": "kehta", "रहता": "rehta", "कहती": "kehti", "रहती": "rehti", "क्या": "kya",
+    "हुआ": "hua", "हुई": "hui", "हुए": "hue"}.items()}
+CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ",
+                      "k kh g gh n ch chh j jh n t th d dh n t th d dh n p ph b bh m y r l v sh sh s h l".split()))
+DOTTED = {"क": "q", "ख": "kh", "ग": "g", "ज": "z", "ड": "d", "ढ": "dh", "फ": "f"}
+VOWELS = dict(zip("अआइईउऊऋएऐओऔऑऍ", "a A i I u U ri e ai o au o e".split()))
+SIGNS = dict(zip("ािीुूृेैोौॉॅ", "A i I u U ri e ai o au o e".split()))
+
+def hindi_word(word):
+    """Same rules as Romanizer.swift. Each sound is [consonant, vowel, nasal, vowel is a guess, joined to the next]."""
+    word = unicodedata.normalize("NFD", word)
+    if word in KNOWN: return KNOWN[word]
+    s, last = [], ""
+    for c in word:
+        if c in CONSONANTS: s.append([CONSONANTS[c], "a", False, True, False])
+        elif c in VOWELS: s.append(["", VOWELS[c], False, False, False])
+        elif c in SIGNS and s: s[-1][1], s[-1][3] = SIGNS[c], False
+        elif c == "्" and s: s[-1][1], s[-1][3], s[-1][4] = "", False, True
+        elif c == "़" and last in DOTTED and s: s[-1][0] = DOTTED[last]
+        elif c in "ंँ" and s: s[-1][2] = True
+        elif "०" <= c <= "९": s.append([str(ord(c) - 0x966), "", False, False, False])
+        last = c
+    n = len(s)
+    if n > 1 and s[-1][3] and not s[-1][2]: s[-1][1] = ""
+    for i in range(n - 2, 0, -1):
+        if s[i][3] and not s[i][2] and s[i - 1][1] and s[i + 1][1] and s[i + 1][0]: s[i][1] = ""
+    out, syllable, total = "", 0, sum(1 for x in s if x[1])
+    for i, (k, v, nasal, _, joined) in enumerate(s):
+        more = i + 1 < n
+        if k == "v" and v == "A": k = "w"
+        if joined and more and k == "j" and s[i + 1][0] == "n": k = "g"
+        if joined and more and k == "ch" and s[i + 1][0].startswith("ch"): k = "c"
+        if i and s[i - 1][4] and s[i - 1][0] == "j" and k == "n": k = "y"
+        out += k
+        if not v: continue
+        syllable += 1
+        closed = syllable == total and (more or nasal)
+        if v == "A": out += "aa" if closed or (syllable == 1 and total == 2 and more) else "a"
+        elif v == "I": out += "ee" if closed and more else "i"
+        elif v == "U": out += "oo" if closed else "u"
+        else: out += v
+        if nasal:
+            if v == "e" and not more: out += "i"
+            after = s[i + 1][0] if more else ""
+            out += "m" if after[:1] in ("p", "b") or after == "m" else "n"
+    return out
+
+
+def in_english_letters(text):
+    text = text.replace("\u200c", "").replace("\u200d", "").replace("।", ".").replace("॥", ".")
+    return re.sub("[\u0900-\u0963\u0966-\u097f]+", lambda m: hindi_word(m[0]), text)
+
+
+# ---------------------------------------------------------------- finding lyrics
+
+VERSIONS = set("live acoustic remix mix instrumental karaoke cover demo slowed sped nightcore unplugged orchestral edit reprise".split())
+DECORATIONS = set("feat ft featuring with remaster remastered deluxe explicit clean mono stereo bonus anniversary from version single album original".split())
+
+def fold(s):
+    s = "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c))
+    return " ".join("".join(c if c.isalnum() else " and " if c == "&" else "" if c in "'’" else " " for c in s).split())
+
+def split_title(raw):
+    """The plain name, and words such as "live" that mean another recording."""
+    versions = set()
+    def absorb(part):
+        words = set(fold(part).split())
+        found = words & VERSIONS
+        if "original" in words: found.discard("mix")
+        versions.update(found)
+        return bool(found or words & DECORATIONS)
+    base = re.sub(r"(?<=.)[(\[]([^)\]]*)[)\]]", lambda m: " " if absorb(m[1]) else m[0], raw)
+    while " - " in base:
+        head, tail = base.rsplit(" - ", 1)
+        if not absorb(tail): break
+        base = head
+    return fold(re.sub(r"\s(feat\.?|ft\.|featuring)\s.+$", "", base, flags=re.I)), versions
+
+def alike(a, b): return 1.0 if a == b and a else difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
+
+def fits(title, artist, duration, r):
+    """0 to 1. Showing nothing is better than showing another song's words."""
+    (a, va), (b, vb) = split_title(title), split_title(r.get("trackName") or "")
+    if va != vb: return 0
+    t = alike(a, b)
+    people = lambda s: [fold(s)] + [fold(p) for p in re.split(r",|&|;|/|\bfeat\.?|\bft\.|\bx\b|\band\b", s, flags=re.I) if fold(p)]
+    who = max(alike(p, q) for p in people(artist) for q in people(r.get("artistName") or ""))
+    if t < 0.8 or who < 0.7: return 0
+    gap = abs(duration - (r.get("duration") or 0)) if duration and r.get("duration") else 4
+    return 0 if gap > 4 else 0.5 * t + 0.3 * who + 0.2 * (1 - gap / 4)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a): return None
+
+class Lyrics:
+    """The user's own file, then the saved copy, then lrclib.net."""
+    BASE = os.environ.get("CAPTIONS_LRCLIB", "https://lrclib.net")
+
+    def __init__(self):
+        self.opener = urllib.request.build_opener(NoRedirect)
+        self.quiet_until = 0
+
+    def get(self, path, **query):
+        if time.time() < self.quiet_until: raise OSError("asked to wait")
+        r = urllib.request.Request(self.BASE + path + "?" + urllib.parse.urlencode(query), headers={"User-Agent": f"LyricCaptions/{VERSION} (personal Linux app)", "Accept": "application/json"})
+        try:
+            with self.opener.open(r, timeout=12) as a: return json.loads(a.read(4 * 1024 * 1024))
+        except urllib.error.HTTPError as e:
+            if e.code == 404: return None
+            if e.code in (429, 503):
+                wait = e.headers.get("Retry-After", "")
+                self.quiet_until = time.time() + min(max(int(wait) if wait.isdigit() else 60, 1), 86400)
+            raise
+
+    def find(self, title, artist, duration, online):
+        """[(seconds, line)], [] when there are none, or None when the search failed."""
+        own = os.path.join(OWN, re.sub(r"[/\\:\0]", "_", f"{artist} - {title}") + ".lrc")
+        try:
+            with open(own, encoding="utf-8", errors="replace") as f: lines = parse_lrc(f.read(600_000))
+            if lines: return lines
+        except (OSError, ValueError): pass
+        saved = os.path.join(CACHE, "songs", hashlib.sha256(f"{fold(title)}|{fold(artist)}|{round(duration)}".encode()).hexdigest() + ".json")
+        try:
+            with open(saved, encoding="utf-8") as f: d = json.load(f)
+            if d["text"] or time.time() - d["at"] < 86400: return parse_lrc(d["text"])
+        except (OSError, ValueError, KeyError, TypeError): pass
+        if not online or not title or not artist: return []
+        try:
+            exact = self.get("/api/get", track_name=title, artist_name=artist, **({"duration": round(duration)} if duration else {}))
+            found = [exact] if isinstance(exact, dict) else []
+            good = lambda r: isinstance(r, dict) and isinstance(r.get("syncedLyrics"), str) and parse_lrc(r["syncedLyrics"]) and fits(title, artist, duration, r) >= 0.8
+            if not (found and good(found[0]) and ease(found[0]["syncedLyrics"]) == 2):
+                time.sleep(0.3)
+                more = self.get("/api/search", track_name=re.sub(r"\s*[(\[].*?[)\]]", "", title) or title, artist_name=artist)
+                found += more if isinstance(more, list) else []
+            found = [r for r in found if good(r)]
+        except (OSError, ValueError): return None
+        # A version in English letters first, then Hindi, then the rest.
+        best = max(found, key=lambda r: (ease(r["syncedLyrics"]), fits(title, artist, duration, r)), default=None)
+        text = best["syncedLyrics"] if best else ""
+        try: write_file(saved, json.dumps({"at": time.time(), "text": text}))
+        except OSError: pass
+        return parse_lrc(text)
+
+
+# ---------------------------------------------------------------- translation
+
+HINDI_WORDS = set("hai hain main mein mera meri mere tera teri tere tujhe mujhe nahi nahin kya kyun kyon aur hoon hum tum tha thi ka ki ke ko se pe jo ye yeh woh dil pyaar pyar ishq raha rahi gaya gayi jaaye bin koi kuch phir kabhi toh bhi hona hua".split())
+ENGLISH_WORDS = set("the a and i you to of in is it me my that on we be for your with so not but all was are this like just know no oh what when do don't can i'm it's love if up down out go got they he she her his from at will have has".split())
+
+def is_english(text):
+    if ease(text) != 2: return not any(c.isalpha() for c in text)
+    words = re.findall(r"[^\W\d_]+(?:'[a-z]+)?", text.lower())
+    if not words: return True
+    share = lambda s: sum(w in s for w in words) / len(words)
+    return share(ENGLISH_WORDS) > max(0.2, share(HINDI_WORDS))
+
+
+class Translator:
+    """Uses Ollama, a program that runs language models on this computer, when it is installed.
+    Nothing is sent to the internet."""
+    BASE = "http://127.0.0.1:" + os.environ.get("CAPTIONS_OLLAMA_PORT", "11434")
+
+    def __init__(self): self.done, self.job, self.problem, self.focus = {}, 0, "", 0
+
+    def ask(self, path, body=None, timeout=60):
+        r = urllib.request.Request(self.BASE + path, data=json.dumps(body).encode() if body else None, headers={"Content-Type": "application/json"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=timeout) as a: return json.loads(a.read(1024 * 1024))
+
+    def load(self, lines, model):
+        self.job += 1
+        self.problem = ""
+        if lines and not is_english(" ".join(lines)): threading.Thread(target=self.run, args=(self.job, lines, model), daemon=True).start()
+
+    def run(self, job, lines, model):
+        try:
+            model = model or self.ask("/api/tags", timeout=3)["models"][0]["name"]
+        except (OSError, ValueError, LookupError, TypeError):
+            self.problem = "Translation needs Ollama with a model installed. See the guide."; return
+        skipped = set()
+        while job == self.job:
+            left = [i for i, l in enumerate(lines) if l not in self.done and l not in skipped and not is_english(l)]
+            if not left: return
+            line = lines[next((i for i in left if i >= self.focus), left[0])]
+            try:
+                a = self.ask("/api/generate", {"model": model, "stream": False, "think": False, "options": {"temperature": 0}, "prompt":
+                    "Translate this song line into simple English. It may be Hindi, Urdu or Punjabi typed in English letters. Reply with the translation only.\n\n" + line})["response"].strip().strip('"')
+            except (OSError, ValueError, LookupError, TypeError, AttributeError): self.problem = "Ollama did not answer."; return
+            if a and "\n" not in a and len(a) <= len(line) * 3 + 30 and ease(a) == 2 and a.lower() != line.lower(): self.done[line] = clean_text(a)
+            else: skipped.add(line)
+
+
+# ---------------------------------------------------------------- players
+
+class TickClock:
+    """The web page shows whole seconds only. The furthest-ahead reading is the best estimate."""
+    def __init__(self): self.playing, self.lead, self.held, self.doubts, self.started = False, 0.0, 0.0, 0, False
+    def position(self, now): return max(0.0, now + self.lead) if self.playing else self.held
+    def observe(self, second, playing, now):
+        shown, guess = float(second), self.position(now)
+        if not self.started or playing != self.playing:
+            exact = guess if self.started and shown <= guess < shown + 1 else shown
+            self.held, self.lead, self.doubts = exact, exact - now, 0
+        elif not playing:
+            if not shown <= guess < shown + 1: self.held = shown
+        elif shown > guess: self.lead, self.doubts = shown - now, 0
+        else:
+            self.doubts = self.doubts + 1 if guess > shown + 1.3 else 0
+            if guess > shown + 2.5 or self.doubts >= 3: self.lead, self.doubts = shown - now, 0
+        self.playing, self.started = playing, True
+
+
+class ChromeLink:
+    """A WebSocket server that only this computer can reach and only our extension may open."""
+    def __init__(self, on_state):
+        self.on_state, self.client, self.lock = on_state, None, threading.Lock()
+        self.server = socket.create_server(("127.0.0.1", PORT))
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try: c, _ = self.server.accept()
+            except OSError: return
+            threading.Thread(target=self.serve, args=(c,), daemon=True).start()
+
+    def serve(self, c):
+        try:
+            c.settimeout(5)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                part = c.recv(4096)
+                if not part or len(head) > 16384: return
+                head += part
+            head, rest = head.split(b"\r\n\r\n", 1)
+            fields = [l.split(":", 1) for l in head.decode("latin-1").split("\r\n")[1:] if ":" in l]
+            get = lambda n: [v.strip() for k, v in fields if k.strip().lower() == n]
+            if get("origin") != [ORIGIN] or len(get("sec-websocket-key")) != 1 or get("upgrade")[:1] != ["websocket"]:
+                c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
+            token = base64.b64encode(hashlib.sha1((get("sec-websocket-key")[0] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+            c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + token + b"\r\n\r\n")
+            c.settimeout(None)
+            stream = Reader(c, rest)
+            while True:
+                op, data = stream.message()
+                if op == 8: return
+                if op == 9: self.send(c, 10, data)
+                if op != 1: continue
+                m = json.loads(data)
+                if not isinstance(m, dict) or m.get("type") not in ("hello", "state", "gone"): continue
+                with self.lock:
+                    old, self.client = self.client, c
+                if old and old is not c: shut(old)
+                if m["type"] == "state": self.take(m)
+                if m["type"] == "gone": self.on_state(None)
+        except (OSError, ValueError, EOFError): pass
+        finally:
+            shut(c)
+            with self.lock:
+                mine = self.client is c
+                if mine: self.client = None
+            if mine: self.on_state(None)
+
+    def take(self, m):
+        second, title = m.get("second"), m.get("title")
+        if type(second) is not int or not 0 <= second <= 86400 or not isinstance(title, str) or not clean_text(title): return
+        num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0
+        artist = m.get("artist") if isinstance(m.get("artist"), str) else ""
+        age = min(max(time.time() - num(m.get("at")) / 1000, 0), 2) if m.get("at") else 0
+        self.on_state({"title": clean_text(title, 200), "artist": clean_text(artist, 200), "duration": min(max(num(m.get("duration")), 0), 86400), "second": second, "playing": m.get("playing") is True, "at": time.monotonic() - age})
+
+    def send(self, c, op, data):
+        with self.lock: c.sendall(bytes([0x80 | op, len(data)]) + data)
+
+    def press(self, what):
+        c = self.client
+        if not c: return False
+        try: self.send(c, 1, json.dumps({"press": {"play-pause": "playpause"}.get(what, what)}).encode()); return True
+        except OSError: return False
+
+
+def shut(c):
+    try: c.shutdown(socket.SHUT_RDWR)
+    except OSError: pass
+    c.close()
+
+class Reader:
+    def __init__(self, c, rest): self.c, self.buf = c, rest
+    def take(self, n):
+        while len(self.buf) < n:
+            part = self.c.recv(4096)
+            if not part: raise EOFError
+            self.buf += part
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+    def message(self):
+        a, b = self.take(2)
+        n = b & 127
+        if n == 126: n = struct.unpack(">H", self.take(2))[0]
+        # Browsers always mask, and our extension never sends long or split messages.
+        if n > 4096 or not b & 128 or not a & 128: raise ValueError
+        mask, data = self.take(4), self.take(n)
+        return a & 15, bytes(x ^ mask[i & 3] for i, x in enumerate(data))
+
+
+class SpotifyApp:
+    """Spotify's Linux app announces its song to the desktop over D-Bus (the MPRIS standard)."""
+    NAME = b"org.mpris.MediaPlayer2.spotify"
+    def __init__(self):
+        g = self.g = C.CDLL("libgio-2.0.so.0"); self.free = C.CDLL("libglib-2.0.so.0").g_free
+        for n, r, a in [("g_bus_get_sync", c_void_p, [c_int, c_void_p, c_void_p]), ("g_variant_new_parsed", c_void_p, None), ("g_variant_get_child_value", c_void_p, [c_void_p, c_ulong]),
+                        ("g_variant_lookup_value", c_void_p, [c_void_p, c_char_p, c_void_p]), ("g_variant_get_string", c_char_p, [c_void_p, c_void_p]), ("g_variant_print", c_void_p, [c_void_p, c_int]),
+                        ("g_variant_get_type_string", c_char_p, [c_void_p]), ("g_variant_unref", None, [c_void_p]), ("g_variant_n_children", c_ulong, [c_void_p]),
+                        ("g_dbus_connection_call_sync", c_void_p, [c_void_p, c_char_p, c_char_p, c_char_p, c_char_p, c_void_p, c_void_p, c_int, c_int, c_void_p, c_void_p])]:
+            f = getattr(g, n); f.restype = r
+            if a: f.argtypes = a
+        self.bus = g.g_bus_get_sync(2, None, None)
+        if not self.bus: raise OSError("no session bus")
+
+    def call(self, iface, method, args=None):
+        a = self.g.g_variant_new_parsed(C.c_char_p(args)) if args else None
+        return self.g.g_dbus_connection_call_sync(self.bus, self.NAME, b"/org/mpris/MediaPlayer2", iface, method, a, None, 1, 700, None, None)  # 1: never start Spotify
+
+    def lookup(self, d, key):
+        v = self.g.g_variant_lookup_value(d, key, None)
+        if not v: return None
+        try:
+            t = self.g.g_variant_get_type_string(v)
+            if t == b"s": return self.g.g_variant_get_string(v, None).decode("utf-8", "replace")
+            if t == b"as": return ", ".join(self.g.g_variant_get_string(self.g.g_variant_get_child_value(v, i), None).decode("utf-8", "replace") for i in range(min(self.g.g_variant_n_children(v), 8)))
+            p = self.g.g_variant_print(v, 0); s = C.string_at(p).decode(); self.free(c_void_p(p))
+            return float(s) if re.fullmatch(r"-?\d+(\.\d+)?", s) else None
+        finally: self.g.g_variant_unref(v)
+
+    def state(self):
+        r = self.call(b"org.freedesktop.DBus.Properties", b"GetAll", b"('org.mpris.MediaPlayer2.Player',)")
+        if not r: return None
+        d = self.g.g_variant_get_child_value(r, 0); m = self.g.g_variant_lookup_value(d, b"Metadata", None)
+        try:
+            title = clean_text(self.lookup(m, b"xesam:title") or "", 200) if m else ""
+            if not title: return None
+            num = lambda v: v if isinstance(v, float) else 0.0
+            return {"title": title, "artist": clean_text(self.lookup(m, b"xesam:artist") or "", 200), "duration": num(self.lookup(m, b"mpris:length")) / 1e6,
+                    "position": num(self.lookup(d, b"Position")) / 1e6, "playing": self.lookup(d, b"PlaybackStatus") == "Playing", "at": time.monotonic()}
+        finally:
+            for v in (m, d, r):
+                if v: self.g.g_variant_unref(v)
+
+    def press(self, what):
+        r = self.call(b"org.mpris.MediaPlayer2.Player", {"next": b"Next", "previous": b"Previous", "play-pause": b"PlayPause"}[what])
+        if r: self.g.g_variant_unref(r)
+        return bool(r)
+
+
+# ---------------------------------------------------------------- drawing
+
+def lib(name, table):
+    try: l = C.CDLL(name)
+    except OSError: sys.exit(f"Missing system library {name}. See the guide for the package to install.")
+    for f, (r, a) in table.items(): fn = getattr(l, f); fn.restype, fn.argtypes = r, a
+    return l
+
+P, D, I, L, U = c_void_p, c_double, c_int, c_ulong, c_uint
+
+class Attributes(C.Structure):
+    _fields_ = [("background_pixmap", L), ("background_pixel", L), ("border_pixmap", L), ("border_pixel", L), ("bit_gravity", I), ("win_gravity", I), ("backing_store", I), ("backing_planes", L),
+                ("backing_pixel", L), ("save_under", I), ("event_mask", c_long), ("do_not_propagate_mask", c_long), ("override_redirect", I), ("colormap", L), ("cursor", L)]
+class Visual(C.Structure):
+    _fields_ = [("visual", P), ("visualid", L), ("screen", I), ("depth", I), ("klass", I), ("r", L), ("g", L), ("b", L), ("size", I), ("bits", I)]
+class Monitor(C.Structure):
+    _fields_ = [("name", L), ("primary", I), ("automatic", I), ("noutput", I), ("x", I), ("y", I), ("width", I), ("height", I), ("mw", I), ("mh", I), ("outputs", P)]
+class Hint(C.Structure): _fields_ = [("name", c_char_p), ("cls", c_char_p)]
+class KeyEvent(C.Structure):
+    _fields_ = [("type", I), ("serial", L), ("send", I), ("display", P), ("window", L), ("root", L), ("sub", L), ("time", L), ("x", I), ("y", I), ("xr", I), ("yr", I), ("state", U), ("keycode", U), ("same", I)]
+class Event(C.Union): _fields_ = [("type", I), ("key", KeyEvent), ("pad", c_long * 24)]
+ERROR = C.CFUNCTYPE(I, P, P)
+
+class Screen:
+    """An always-on-top window that lets every click through. It uses X11, which Wayland desktops
+    also run (XWayland), because Wayland itself does not let an app place a window on top."""
+    def __init__(self):
+        self.x = lib("libX11.so.6", {"XOpenDisplay": (P, [c_char_p]), "XDefaultScreen": (I, [P]), "XRootWindow": (L, [P, I]), "XMatchVisualInfo": (I, [P, I, I, I, P]), "XCreateColormap": (L, [P, L, P, I]),
+            "XCreateWindow": (L, [P, L, I, I, U, U, U, I, U, P, L, P]), "XMapRaised": (I, [P, L]), "XUnmapWindow": (I, [P, L]), "XRaiseWindow": (I, [P, L]), "XMoveResizeWindow": (I, [P, L, I, I, U, U]), "XFlush": (I, [P]), "XSync": (I, [P, I]),
+            "XPending": (I, [P]), "XNextEvent": (I, [P, P]), "XStringToKeysym": (L, [c_char_p]), "XKeysymToKeycode": (C.c_ubyte, [P, L]), "XGrabKey": (I, [P, I, U, L, I, I, I]), "XUngrabKey": (I, [P, I, U, L]), "XSetErrorHandler": (P, [ERROR]),
+            "XInternAtom": (L, [P, c_char_p, I]), "XGetSelectionOwner": (L, [P, L]), "XDisplayWidth": (I, [P, I]), "XDisplayHeight": (I, [P, I]), "XFree": (I, [P]), "XStoreName": (I, [P, L, c_char_p]), "XSetClassHint": (I, [P, L, P]), "XConnectionNumber": (I, [P])})
+        self.fix = lib("libXfixes.so.3", {"XFixesCreateRegion": (L, [P, P, I]), "XFixesSetWindowShapeRegion": (None, [P, L, I, I, I, L]), "XFixesDestroyRegion": (None, [P, L])})
+        self.rr = lib("libXrandr.so.2", {"XRRGetMonitors": (C.POINTER(Monitor), [P, L, I, P]), "XRRFreeMonitors": (None, [P])})
+        self.c = lib("libcairo.so.2", {"cairo_xlib_surface_create": (P, [P, L, P, I, I]), "cairo_xlib_surface_set_size": (None, [P, I, I]), "cairo_create": (P, [P]), "cairo_destroy": (None, [P]), "cairo_set_operator": (None, [P, I]),
+            "cairo_paint": (None, [P]), "cairo_paint_with_alpha": (None, [P, D]), "cairo_set_source_rgba": (None, [P, D, D, D, D]), "cairo_move_to": (None, [P, D, D]), "cairo_set_line_width": (None, [P, D]), "cairo_set_line_join": (None, [P, I]), "cairo_stroke": (None, [P]), "cairo_fill": (None, [P]),
+            "cairo_rectangle": (None, [P, D, D, D, D]), "cairo_new_path": (None, [P]), "cairo_push_group": (None, [P]), "cairo_pop_group_to_source": (None, [P]), "cairo_surface_flush": (None, [P]), "cairo_surface_write_to_png": (I, [P, c_char_p]), "cairo_get_target": (P, [P]), "cairo_get_group_target": (P, [P])})
+        self.p = lib("libpango-1.0.so.0", {"pango_layout_set_text": (None, [P, c_char_p, I]), "pango_layout_set_markup": (None, [P, c_char_p, I]), "pango_layout_set_attributes": (None, [P, P]), "pango_layout_set_font_description": (None, [P, P]), "pango_layout_get_pixel_size": (None, [P, P, P]), "pango_layout_set_single_paragraph_mode": (None, [P, I]),
+            "pango_layout_set_width": (None, [P, I]), "pango_layout_set_ellipsize": (None, [P, I]), "pango_font_description_from_string": (P, [c_char_p]), "pango_font_description_set_absolute_size": (None, [P, D]), "pango_font_description_free": (None, [P])})
+        self.pc = lib("libpangocairo-1.0.so.0", {"pango_cairo_create_layout": (P, [P]), "pango_cairo_layout_path": (None, [P, P]), "pango_cairo_show_layout": (None, [P, P])})
+        self.unref = lib("libgobject-2.0.so.0", {"g_object_unref": (None, [P])}).g_object_unref
+        x = self.x
+        self.d = x.XOpenDisplay(None)
+        if not self.d: sys.exit("No X11 display. On Wayland, turn on XWayland (most desktops have it).")
+        self.failed = False
+        def on_error(*_): self.failed = True; return 0
+        self.handler = ERROR(on_error); x.XSetErrorHandler(self.handler)
+        self.number, self.root = x.XDefaultScreen(self.d), None
+        self.root = x.XRootWindow(self.d, self.number)
+        v = Visual()
+        if not x.XMatchVisualInfo(self.d, self.number, 32, 4, byref(v)): sys.exit("This screen cannot show clear windows (no 32-bit colour).")
+        a = Attributes(background_pixel=0, border_pixel=0, override_redirect=1, colormap=x.XCreateColormap(self.d, self.root, v.visual, 0), event_mask=1 << 15)
+        self.w = x.XCreateWindow(self.d, self.root, 0, 0, 10, 10, 0, 32, 1, v.visual, 1 << 1 | 1 << 3 | 1 << 9 | 1 << 11 | 1 << 13, byref(a))
+        x.XStoreName(self.d, self.w, b"Lyric Captions"); x.XSetClassHint(self.d, self.w, byref(Hint(b"lyric-captions", b"LyricCaptions")))
+        empty = self.fix.XFixesCreateRegion(self.d, None, 0)  # An empty input area: clicks go to the window below.
+        self.fix.XFixesSetWindowShapeRegion(self.d, self.w, 2, 0, 0, empty); self.fix.XFixesDestroyRegion(self.d, empty)
+        self.surface, self.box, self.shown, self.grabbed = self.c.cairo_xlib_surface_create(self.d, self.w, v.visual, 10, 10), None, False, []
+
+    def is_see_through(self): return bool(self.x.XGetSelectionOwner(self.d, self.x.XInternAtom(self.d, b"_NET_WM_CM_S%d" % self.number, 0)))
+
+    def monitor(self):
+        n = I(); m = self.rr.XRRGetMonitors(self.d, self.root, 1, byref(n))
+        try:
+            if m and n.value > 0:
+                best = next((m[i] for i in range(n.value) if m[i].primary), m[0])
+                return best.x, best.y, best.width, best.height
+        finally:
+            if m: self.rr.XRRFreeMonitors(m)
+        return 0, 0, self.x.XDisplayWidth(self.d, self.number), self.x.XDisplayHeight(self.d, self.number)
+
+    def hide(self):
+        if self.shown: self.x.XUnmapWindow(self.d, self.w); self.x.XFlush(self.d); self.shown = False
+
+    def draw(self, s, words, sung, meaning, alpha, room):
+        """`words` on one row with the first `sung` highlighted, and `meaning` below."""
+        mx, my, mw, mh = self.monitor()
+        h = int(s.size * (1.7 + (1.6 * s.translation_size if room else 0)) + s.outline_width * 4 + 16)
+        # `y` is the middle of the lyric line. Keep all of it on the screen.
+        top = int(min(max(mh * s.y - s.size * 0.85 - s.outline_width - 6, 0), mh - h))
+        box = (mx, my + top, mw, h)
+        if box != self.box:
+            self.x.XMoveResizeWindow(self.d, self.w, *box); self.c.cairo_xlib_surface_set_size(self.surface, mw, h); self.box = box
+        if not self.shown: self.x.XMapRaised(self.d, self.w); self.shown = True
+        else: self.x.XRaiseWindow(self.d, self.w)
+        c, cr = self.c, self.c.cairo_create(self.surface)
+        c.cairo_push_group(cr)  # Draw off screen first, so the window never flickers.
+        text = [w.upper() if s.capitals else w for w in words]
+        below = self.text(cr, s, text, sung if s.animation == "highlight" else 0, s.size, s.text, mw, s.outline_width * 2 + 6)
+        if meaning: self.text(cr, s, meaning.split(), 0, max(12, s.size * s.translation_size), s.translation_colour, mw, below + 2)
+        if self.dump: c.cairo_surface_write_to_png(c.cairo_get_group_target(cr), self.dump())
+        c.cairo_pop_group_to_source(cr); c.cairo_set_operator(cr, 1); c.cairo_paint_with_alpha(cr, 1.0) if alpha >= 1 else self.faded(cr, alpha)
+        c.cairo_destroy(cr); c.cairo_surface_flush(self.surface); self.x.XFlush(self.d)
+    dump, stale = None, False
+
+    def faded(self, cr, alpha):
+        # Replacing with alpha mixes with the old picture, so clear first and then add.
+        c = self.c
+        keep = c.cairo_get_target(cr)
+        c.cairo_set_operator(cr, 1); c.cairo_paint(cr)
+        c.cairo_set_operator(cr, 8); c.cairo_set_source_rgba(cr, 0, 0, 0, alpha); c.cairo_paint(cr)
+
+    def text(self, cr, s, words, sung, size, colour, width, top):
+        c, p = self.c, self.p
+        layout = self.pc.pango_cairo_create_layout(cr)
+        p.pango_layout_set_single_paragraph_mode(layout, 1)
+        w, h = I(), I()
+        esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        plain = " ".join(words).encode()
+        for scale in (1, None, 0.45):  # Full size, then as small as needed, then cut with dots.
+            if scale is None: scale = max(0.45, (width * 0.94) / max(w.value, 1) * 0.96)
+            f = p.pango_font_description_from_string((s.font + (" Bold" if s.bold else "")).encode())
+            p.pango_font_description_set_absolute_size(f, size * scale * 1024); p.pango_layout_set_font_description(layout, f); p.pango_font_description_free(f)
+            p.pango_layout_set_text(layout, plain, len(plain)); p.pango_layout_get_pixel_size(layout, byref(w), byref(h))
+            if w.value <= width * 0.94: break
+        else:
+            p.pango_layout_set_width(layout, int(width * 0.94) * 1024); p.pango_layout_set_ellipsize(layout, 3); p.pango_layout_get_pixel_size(layout, byref(w), byref(h))
+        x = min(max(width * s.x - w.value / 2, 8), max(8, width - w.value - 8))
+        rgb = lambda k: tuple(int(k[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        if s.background: c.cairo_set_source_rgba(cr, 0, 0, 0, s.background); c.cairo_rectangle(cr, x - 14, top - 4, w.value + 28, h.value + 8); c.cairo_fill(cr)
+        edge = s.outline_width * size / s.size
+        c.cairo_set_line_join(cr, 1)
+        for extra, shade, down in ([(6, 0.18, 1.5), (3, 0.3, 1.5)] if edge else []) + [(0, 1, 0)]:
+            if not edge: break
+            c.cairo_new_path(cr); c.cairo_move_to(cr, x, top + down); self.pc.pango_cairo_layout_path(cr, layout)
+            c.cairo_set_source_rgba(cr, *(rgb(s.outline) if not extra else (0, 0, 0)), shade); c.cairo_set_line_width(cr, edge * 2 + extra); c.cairo_stroke(cr)
+        c.cairo_set_source_rgba(cr, *rgb(colour), 1); c.cairo_new_path(cr); c.cairo_move_to(cr, x, top)
+        if sung:
+            m = (f'<span foreground="{s.highlight}">' + esc(" ".join(words[:sung])) + "</span>" + esc("".join(" " + t for t in words[sung:]))).encode()
+            p.pango_layout_set_markup(layout, m, len(m))
+        self.pc.pango_cairo_show_layout(cr, layout)
+        self.unref(layout)
+        return top + h.value
+
+    # Keys. On Wayland an app cannot listen for keys, so `setup-keys` uses the desktop's own shortcuts.
+    def grab(self, keys):
+        for k, m in self.grabbed: self.x.XUngrabKey(self.d, k, m, self.root)
+        self.grabbed, self.keys, taken = [], {}, []
+        for action, combo in keys.items():
+            got = parse_keys(combo)
+            if not got: continue
+            mods, name = got
+            code = self.x.XKeysymToKeycode(self.d, self.x.XStringToKeysym(name.encode()))
+            if not code: taken.append(combo); continue
+            self.failed = False
+            for lock in (0, 2, 16, 18):  # Caps Lock and Num Lock must not matter.
+                self.x.XGrabKey(self.d, code, mods | lock, self.root, 0, 1, 1); self.grabbed.append((code, mods | lock))
+            self.x.XSync(self.d, 0)
+            if self.failed: taken.append(combo)
+            self.keys[(code, mods)] = action
+        return taken
+
+    def pressed(self):
+        out, e = [], Event()
+        while self.x.XPending(self.d):
+            self.x.XNextEvent(self.d, byref(e))
+            if e.type == 12: self.stale = True  # Uncovered: the picture may be gone.
+            if e.type == 2: out.append(self.keys.get((e.key.keycode, e.key.state & ~(2 | 16) & 0xFF)))
+        return [a for a in out if a]
+
+
+def parse_keys(combo):
+    """"ctrl+alt+n" to (modifier bits, key name). Nothing without Ctrl, Alt or Super: that would block typing."""
+    parts = [p.strip() for p in combo.split("+") if p.strip()]
+    bits = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
+    if not parts or any(p.lower() not in bits for p in parts[:-1]): return None
+    mods = sum({bits[p.lower()] for p in parts[:-1]})
+    return (mods, {"left": "Left", "right": "Right", "up": "Up", "down": "Down", "space": "space"}.get(parts[-1].lower(), parts[-1])) if mods & ~1 else None
+
+
+# ---------------------------------------------------------------- the app
+
+def word_starts(words, duration):
+    """A guess: lyrics carry one time per line, so longer words simply get more of it."""
+    weights = [len(w) + 2 for w in words]
+    sung, total, at, out = min(max(duration, 0) * 0.92, len(words) * 0.45 + 0.2), sum(weights), 0, []
+    for w in weights: out.append(at / total * sung); at += w
+    return out
+
+
+class App:
+    def __init__(self):
+        self.s, self.lock = Settings(), threading.RLock()
+        self.track, self.clock, self.position_at, self.lines, self.status = None, TickClock(), None, [], "Waiting for a player"
+        self.finder, self.translator, self.search_id, self.retry_at = Lyrics(), Translator(), 0, None
+        self.times, self.words, self.from_chrome, self.version = [], [], False, 0
+        self.commands = []
+        self.control = self.open_control()
+        try: self.chrome = ChromeLink(self.on_chrome)
+        except OSError: self.chrome = None; print(f"Port {PORT} is in use, so the Chrome extension cannot connect.", file=sys.stderr)
+        try: self.spotify = SpotifyApp()
+        except (OSError, AttributeError): self.spotify = None
+
+    def open_control(self):
+        """`lyric-captions next` and the others reach the running app through this private socket."""
+        os.makedirs(os.path.dirname(CONTROL), mode=0o700, exist_ok=True)
+        if tell("status"): sys.exit("Lyric Captions is already running.")
+        try: os.unlink(CONTROL)
+        except OSError: pass
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old = os.umask(0o177)
+        try: c.bind(CONTROL)
+        finally: os.umask(old)
+        c.listen(4)
+        def serve():
+            while True:
+                k, _ = c.accept()
+                try:
+                    k.settimeout(1); m = k.recv(64).decode("ascii", "ignore")
+                    if m in COMMANDS: self.commands.append(m)
+                    if m == "quit": os.kill(os.getpid(), signal.SIGTERM)
+                    k.sendall(self.report().encode())
+                except OSError: pass
+                finally: k.close()
+        threading.Thread(target=serve, daemon=True).start()
+        return c
+
+    def report(self):
+        song = f"{self.track['title']} · {self.track['artist']}: " if self.track else ""
+        return song + self.status + (f"\n{self.translator.problem}" if self.translator.problem and self.s.translate else "")
+
+    def on_chrome(self, st):
+        with self.lock:
+            self.from_chrome = st is not None
+            self.apply(st)
+
+    def apply(self, st):
+        if st is None:
+            self.track, self.lines, self.times, self.words, self.clock, self.status = None, [], [], [], TickClock(), "Waiting for a player"
+            self.search_id += 1; self.version += 1; self.translator.load([], ""); return
+        if not self.track or (st["title"], st["artist"]) != (self.track["title"], self.track["artist"]) or (not self.lines and abs(st["duration"] - self.track["duration"]) > 1.5):
+            self.track, self.clock = st, TickClock(); self.search()
+        self.track = {**self.track, "duration": st["duration"]}
+        if "position" in st:
+            self.clock.playing, self.clock.started = st["playing"], True
+            self.clock.held, self.clock.lead = st["position"], st["position"] - st["at"]
+        else: self.clock.observe(st["second"], st["playing"], st["at"])
+
+    def search(self):
+        self.search_id += 1; self.lines, self.times, self.words, self.retry_at = [], [], [], None
+        self.status = "looking for lyrics"; self.version += 1; self.translator.load([], "")
+        me, t = self.search_id, dict(self.track)
+        def work():
+            time.sleep(0.6)  # A song that is skipped straight away is never sent.
+            if me != self.search_id: return
+            got = self.finder.find(t["title"], t["artist"], t["duration"], self.s.online)
+            with self.lock:
+                if me != self.search_id: return
+                self.lines = got or []; self.times = [a for a, _ in self.lines]; self.version += 1
+                self.status = "lyrics found" if got else "no timed lyrics" if got == [] else "could not reach lrclib.net, trying again soon"
+                self.retry_at = time.monotonic() + 60 if got is None else None
+                self.spell()
+                if self.s.translate: self.translator.load([l for _, l in self.lines], self.s.translation_model)
+        threading.Thread(target=work, daemon=True).start()
+
+    def spell(self): self.words = [(in_english_letters(l) if self.s.english_letters else l).split() for _, l in self.lines]
+
+    def do(self, action):
+        if action == "lyrics": self.s.save(show=not self.s.show)
+        elif action == "translation":
+            self.s.save(translate=not self.s.translate); self.translator.load([l for _, l in self.lines] if self.s.translate else [], self.s.translation_model)
+        elif self.from_chrome or not self.spotify: self.chrome and self.chrome.press(action)
+        elif self.spotify.press(action): self.next_look = 0
+
+    def frame(self, now):
+        """(line number, words, how many are sung) or None."""
+        if not self.times or not self.s.show: return None
+        t = self.clock.position(now) + self.s.early
+        i = bisect_right(self.times, t) - 1
+        if i < 0 or not self.words[i]: return None
+        end = self.times[i + 1] if i + 1 < len(self.times) else self.times[i] + 8
+        if i + 1 == len(self.times) and t > end: return None
+        starts = word_starts(self.words[i], end - self.times[i])
+        return i, self.words[i], max(1, bisect_right(starts, t - self.times[i]))
+
+    def run(self):
+        screen = self.screen = Screen()
+        if not screen.is_see_through(): print("No compositor is running, so the background will be black. Turn on desktop effects.", file=sys.stderr)
+        folder = os.environ.get("CAPTIONS_TEST_FRAMES")
+        if folder: screen.dump = lambda: f"{folder}/{int(time.time() * 1000)}.png".encode()
+        self.warn(screen.grab(self.s.keys))
+        shown, began, self.next_look, next_settings, paused_at = None, 0, 0, 0, None
+        running = [True]
+        for sig in (signal.SIGTERM, signal.SIGINT): signal.signal(sig, lambda *_: running.clear())
+        while running:
+            now = time.monotonic()
+            for a in screen.pressed() + [self.commands.pop(0) for _ in range(len(self.commands))]:
+                with self.lock: self.do(a)
+            if now >= next_settings:
+                next_settings = now + 0.5
+                old = dict(self.s.v)
+                if self.s.reload():
+                    with self.lock:
+                        if self.s.keys != old["keys"]: self.warn(screen.grab(self.s.keys))
+                        self.spell(); shown = None
+                        if self.s.translate and not old["translate"]: self.translator.load([l for _, l in self.lines], self.s.translation_model)
+            if self.spotify and not self.from_chrome and now >= self.next_look:
+                self.next_look = now + 1
+                st = self.spotify.state()
+                with self.lock:
+                    if not self.from_chrome and (st or self.track): self.apply(st)
+            with self.lock:
+                if self.retry_at and now > self.retry_at and self.track: self.search()
+                f, playing, version = self.frame(now), self.clock.playing, self.version
+                meaning = self.translator.done.get(self.lines[f[0]][1]) if f and self.s.translate else None
+                if f: self.translator.focus = f[0]
+                room = self.s.translate and bool(self.lines)
+            paused_at = None if playing else paused_at or now
+            if not f or (paused_at and now - paused_at > 10): screen.hide(); shown = None
+            else:
+                line = (version, f[0])
+                if not shown or shown[0] != line: began = now if self.s.animation != "none" else 0
+                alpha = min(1.0, 0.15 + (now - began) / 0.2 * 0.85) * (1 if playing else 0.45)
+                want = (line, f[2], meaning, round(alpha, 2), tuple(map(str, self.s.v.values())))
+                if want != shown or screen.stale: screen.stale = False; screen.draw(self.s, f[1], f[2], meaning, alpha, room); shown = want
+            time.sleep(0.016 if f and now - began < 0.25 else 0.04 if playing and self.times else 0.15)
+        screen.hide()
+        try: os.unlink(CONTROL)
+        except OSError: pass
+
+    @staticmethod
+    def warn(taken):
+        if taken: print("Another app already uses: " + ", ".join(taken), file=sys.stderr)
+
+
+# ---------------------------------------------------------------- commands
+
+def tell(message):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(2); c.connect(CONTROL); c.sendall(message.encode()); return c.recv(4096).decode() or "ok"
+    except OSError: return None
+
+KEYS_SCHEMA, KEYS_BASE = "org.gnome.settings-daemon.plugins.media-keys", "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/"
+
+def gsettings(*a): return subprocess.run(["gsettings", *a], check=True, capture_output=True, text=True).stdout.strip()
+def gnome_keys(): return re.findall(r"'([^']+)'", gsettings("get", KEYS_SCHEMA, "custom-keybindings"))
+
+def setup_keys(s):
+    """GNOME keeps shortcuts in its own settings. Other desktops: add the printed commands by hand."""
+    me = os.path.abspath(__file__)
+    rows = [(a, k, f"{sys.executable} '{me}' {a}") for a, k in s.keys.items() if parse_keys(k)]
+    if "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+        try:
+            have = gnome_keys()
+            for a, k, command in rows:
+                path = f"{KEYS_BASE}lyric-captions-{a}/"
+                mods, key = parse_keys(k)
+                binding = "".join(n for b, n in ((4, "<Control>"), (8, "<Alt>"), (1, "<Shift>"), (64, "<Super>")) if mods & b) + key
+                for n, v in (("name", f"Lyric Captions: {a}"), ("command", command), ("binding", binding)): gsettings("set", f"{KEYS_SCHEMA}.custom-keybinding:{path}", n, v)
+                if path not in have: have.append(path)
+            gsettings("set", KEYS_SCHEMA, "custom-keybindings", str(have))
+            print("Added to GNOME's keyboard shortcuts:"); [print(f"  {k:14} {a}") for a, k, _ in rows]; return
+        except (OSError, subprocess.CalledProcessError) as e: print(f"GNOME refused: {e}\n", file=sys.stderr)
+    print("Add these in your desktop's keyboard settings, under custom shortcuts:\n")
+    for _, k, command in rows: print(f"  {k:14} {command}")
+
+def remove_keys():
+    """Takes away only the shortcuts that setup-keys added."""
+    try:
+        have = gnome_keys(); ours = [p for p in have if p.startswith(KEYS_BASE + "lyric-captions-")]
+        gsettings("set", KEYS_SCHEMA, "custom-keybindings", str([p for p in have if p not in ours]))
+        for p in ours: gsettings("reset-recursively", f"{KEYS_SCHEMA}.custom-keybinding:{p}")
+        print(f"Removed {len(ours)} shortcuts from GNOME.")
+    except (OSError, subprocess.CalledProcessError): print("No GNOME shortcuts to remove. On other desktops, remove them in your keyboard settings.")
+
+HELP = f"""Lyric Captions {VERSION}
+
+  lyric-captions                     start
+  lyric-captions {" | ".join(COMMANDS)}
+  lyric-captions status              what is playing and whether lyrics were found
+  lyric-captions set NAME VALUE      change a setting, for example: set size 50
+  lyric-captions settings            show every setting
+  lyric-captions setup-keys          keyboard shortcuts on Wayland (GNOME: added for you)
+  lyric-captions remove-keys         take those GNOME shortcuts away again
+  lyric-captions quit                stop
+"""
+
+def main(args):
+    if not args:
+        if os.environ.get("XDG_SESSION_TYPE") == "wayland": print("Wayland: run `lyric-captions setup-keys` once for keyboard shortcuts.", file=sys.stderr)
+        return App().run()
+    if args[0] in COMMANDS or args[0] in ("status", "quit"):
+        answer = tell(args[0])
+        return print(answer) if answer else sys.exit("Lyric Captions is not running.")
+    s = Settings()
+    if args[0] == "settings": return print(json.dumps(s.v, indent=2) + "\n\nFile: " + CONFIG)
+    if args[0] == "setup-keys": return setup_keys(s)
+    if args[0] == "remove-keys": return remove_keys()
+    if args[0] == "set" and len(args) >= 3 and (args[1] in DEFAULTS or args[1] in COMMANDS):
+        name, raw = args[1], " ".join(args[2:])
+        if name in COMMANDS:
+            if not parse_keys(raw): sys.exit("Use at least Ctrl, Alt or Super, for example ctrl+alt+n.")
+            s.save(keys={**s.keys, name: raw}); return print(f"{name}: {raw}")
+        d = DEFAULTS[name]
+        try: v = {"on": True, "true": True, "off": False, "false": False}[raw.lower()] if isinstance(d, bool) else float(raw) if isinstance(d, (int, float)) else raw
+        except (KeyError, ValueError): sys.exit(f"{name} needs {'on or off' if isinstance(d, bool) else 'a number'}.")
+        s.save(**{name: v}); return print(f"{name}: {s.v[name]}")
+    print(HELP)
+
+if __name__ == "__main__": main(sys.argv[1:])
