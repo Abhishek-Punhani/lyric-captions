@@ -44,7 +44,7 @@
         Write-Host "Downloading $name"
         Invoke-WebRequest "$base/$name" -OutFile $zip -UseBasicParsing
         Invoke-WebRequest "$base/SHA256SUMS" -OutFile (Join-Path $temp 'sums') -UseBasicParsing
-        $line = Get-Content (Join-Path $temp 'sums') | Where-Object { $_ -match "\s$([regex]::Escape($name))$" }
+        $line = Get-Content (Join-Path $temp 'sums') | Where-Object { $_ -match "\s\*?$([regex]::Escape($name))$" }
         if (-not $line -or ($line -split '\s+')[0] -ne (Get-FileHash $zip -Algorithm SHA256).Hash) { throw 'The download is damaged (checksum does not match). Nothing was installed.' }
         $new = Join-Path $temp 'new'; Expand-Archive $zip $new
         $first = -not (Test-Path $app)

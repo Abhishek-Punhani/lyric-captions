@@ -153,7 +153,7 @@ def read_png(path):
         out.append(line); old = line
     return w, h, lambda x, y: (*out[y][x * c:x * c + c], *([255] if c == 3 else []))
 
-fakes = subprocess.Popen([sys.executable, os.path.join(REPO, "Tests", "linux", "services.py")])
+fakes = subprocess.Popen([sys.executable, os.path.join(REPO, "Tests", "linux", "services.py"), "400"])
 try:
     installer(); drive()
     r = install(LYRIC_CAPTIONS_UNINSTALL="1"); check("uninstalls", r.returncode == 0 and not os.path.exists(APP) and not os.path.exists(LINK) and not os.path.exists(os.path.expanduser("~/lyric-captions-extension")), r.stdout + r.stderr); check("and keeps your lyrics", len(os.listdir(OWN)) == 2)

@@ -1,5 +1,5 @@
 """Pretend lrclib.net (port 8081) and Ollama (port 8082). Nothing leaves the computer during the test."""
-import http.server, json, threading, time
+import http.server, json, sys, threading, time
 
 RECORD = lambda i, text: {"id": i, "trackName": "Real <b>& co", "artistName": "Net Band", "duration": 60, "syncedLyrics": text}
 URDU, HINDI = "[00:01.00]آج صبح", "[00:01.00]आज सुबह बाज़ार <b>गया & आया"
@@ -19,4 +19,4 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.answer({"response": "(translated) line of %d letters" % len(prompt.split("\n\n")[-1])})
 
 for port in (8081, 8082): threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever, daemon=True).start()
-time.sleep(100)
+time.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 100)
