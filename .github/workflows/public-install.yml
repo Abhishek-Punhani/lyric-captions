@@ -1,0 +1,19 @@
+# Started by hand after a release: runs the public Windows install line on a fresh machine.
+name: Public install
+on: workflow_dispatch
+permissions: {}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - shell: powershell
+        run: |
+          irm https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.ps1 | iex
+          Start-Sleep 5
+          $app = "$env:LOCALAPPDATA\Programs\Lyric Captions\lyric-captions.cmd"
+          & $app help | Select-Object -First 1
+          & $app status; if ($LASTEXITCODE) { throw 'The app is not running' }
+          $env:LYRIC_CAPTIONS_UNINSTALL = 1
+          irm https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.ps1 | iex
+          if (Test-Path $app) { throw 'Still installed' }
