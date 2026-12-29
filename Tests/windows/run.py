@@ -127,13 +127,13 @@ def settings(c):
     code, out = app(); check("a second start opens the settings instead", code == 0 and wait(lambda: len(open(opened).read().split("--app")) >= 3), out)
 
 def listed():
-    """How many players Windows reports, asked without our code."""
+    """Whether Windows has a current player (1 or 0), asked without our code."""
     code = r"""Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $t=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
 $m=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
-$k=$m.MakeGenericMethod($t).Invoke($null,@($t::RequestAsync())); $null=$k.Wait(8000); 'count ' + $k.Result.GetSessions().Count"""
+$k=$m.MakeGenericMethod($t).Invoke($null,@($t::RequestAsync())); if (-not $k.Wait(8000) -or -not $k.Result) { throw 'no answer' }; if ($k.Result.GetCurrentSession()) { 'count 1' } else { 'count 0' }"""
     r = subprocess.run(["powershell", "-NoProfile", "-Command", code], capture_output=True, text=True, timeout=40); m = re.search(r"count (\d+)", r.stdout)
-    print("     Windows lists:", m[1] if m else r.stdout + r.stderr, flush=True); return m and m[1]
+    print("     Windows answers:", m[1] if m else r.stdout + r.stderr, flush=True); return m and m[1]
 
 def players():
     code = "import sys,importlib.machinery as m,importlib.util as u;s=u.spec_from_loader('a',m.SourceFileLoader('a',sys.argv[1]));a=u.module_from_spec(s);s.loader.exec_module(a);p=a.Spotify();p.WANT='?';p.session();l=p.get(p.manager,7);n=p.get(l,7,a.c_uint32).value;print('players:',[p.string(p.get(l,6,a.c_void_p,i),6) for i in range(n)])"
@@ -150,7 +150,9 @@ Write-Output 'ready'; Start-Sleep 25'''
     p = subprocess.Popen(["powershell", "-NoProfile", "-Command", script], stdout=open(OUT + r"\media.log", "w"), stderr=subprocess.STDOUT)
     try:
         ok = wait(lambda: "Mangoes" in app("status")[1], 14)
-        if not ok and listed() == "0": print("SKIP Windows itself lists no player here, so there is none to follow", flush=True); return
+        there = listed()
+        if ok: check("and so does Windows, asked without our code", there == "1", there)
+        if not ok and there == "0": print("SKIP Windows itself lists no player here, so there is none to follow", flush=True); return
         check("follows a player in Windows' media controls", ok, app("status")[1] + " | " + open(OUT + r"\media.log").read()[-900:] + " | " + (("") if ok else players()))
         if ok: check("at the right moment", wait(window, 5), window()); screenshot("media")
     finally: p.kill()
