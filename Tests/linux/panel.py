@@ -88,6 +88,7 @@ check("the bars move with the music and rest without it", bars(1.0) != bars(1.3)
 one = island(["i"])[:2]; check("the island stays the same size from line to line", one == island("a much longer line of words that somebody made up for this".split())[:2] == island([])[:2])
 check("it is smaller without lyrics", island(None)[1] == 30)
 _, _, at = island(None, title="A very long title " * 9); check("a long title keeps clear of the bars and the time", not ink(at, 36, 102, 0, 30) and not ink(at, w - 103, w - 98, 0, 30))
+_, _, at = island(island_title=False); check("the song title can be switched off", not ink(at, 40, w - 103, 0, 30) and ink(at, w - 100, w - 14, 4, 26) and ink(at, 40, w - 40, 32, 52)); s.v["island_title"] = True
 w, h, at = island(island_top=32); check("it can hang lower, with four round corners", screen.box[1] == 32 and at(0, 0)[3] == 0)
 check("times are written like a player writes them", [app.clock_text(*a) for a in ((83.9, 215), (400, 215), (3725, 7200), (-1, 0))] == ["1:23 / 3:35", "3:35 / 3:35", "1:02:05", "0:00"])
 film = os.environ.get("CAPTIONS_FILM")

@@ -6,11 +6,12 @@ It follows Spotify's Linux app, or the web player through the Chrome extension i
 Lyrics come from lrclib.net. MIT License.
 """
 import base64, ctypes as C, difflib, hashlib, json, math, os, re, shutil, signal, socket, struct, subprocess, sys, threading, time, unicodedata
+import hmac, http.server, secrets
 import urllib.error, urllib.parse, urllib.request
 from bisect import bisect_right
 from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
 ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
 HOME = os.path.expanduser("~")
@@ -31,6 +32,7 @@ DEFAULTS = {
     "x": 0.5, "y": 0.9,                 # 0 is left or top, 1 is right or bottom.
     "island": False, "island_size": 15,  # Small lyrics in a black island at the top, with the song and its time.
     "island_top": 0,                    # Pixels below the top edge, for example to clear a desktop's top bar.
+    "island_title": True, "island_buttons": True,
     "early": 0.15,                      # Seconds. More shows lines sooner.
     "animation": "highlight",           # highlight, fade or none
     "buttons": True,                    # Point at the lyrics for previous, pause and next.
@@ -83,6 +85,7 @@ def clean_settings(saved):
         elif type(v) is type(d):
             if isinstance(d, str) and d.startswith("#") and not re.fullmatch(r"#[0-9a-fA-F]{6}", v): continue
             out[k] = v
+    if "island_buttons" not in saved: out["island_buttons"] = out["buttons"]  # Before 0.3.0 there was one switch for both.
     out["border"], out["corners"] = round(out["border"]), round(out["corners"])
     if "/" in out["background_picture"] or out["background_picture"].startswith("."): out["background_picture"] = ""
     # A picture needs a steady panel. One that followed the words would jump with every line.
@@ -571,6 +574,7 @@ class Screen:
         self.w = window(b"Lyric Captions", 1 << 4 | 1 << 15)
         self.b_surface = self.c.cairo_xlib_surface_create(self.d, self.bw, v.visual, *self.BUTTONS)
         self.area, self.b_shown, self.b_at, self.b_playing, self.near_at, self.in_buttons, self.arm_at, self.armed = None, False, (0, 0), None, 0, False, 0, ()
+        self.over_at, self.see, self.see_at, self.panel = -9.0, 1.0, 0.0, None
         self.wayland = os.environ.get("XDG_SESSION_TYPE") == "wayland"
         self.take_input(None)
         self.surface, self.box, self.shown, self.grabbed = self.c.cairo_xlib_surface_create(self.d, self.w, v.visual, 10, 10), None, False, []
@@ -608,11 +612,11 @@ class Screen:
         region = self.fix.XFixesCreateRegion(self.d, byref(Rect(*r)) if r else None, 1 if r else 0)
         self.fix.XFixesSetWindowShapeRegion(self.d, self.w, 2, 0, 0, region); self.fix.XFixesDestroyRegion(self.d, region)
 
-    def hover(self, now, on, playing):
+    def hover(self, now, on, playing, island=False):
         """X11 tells where the pointer is. Wayland tells only when it enters one of our windows, so there the
         lyrics feel for it twice a second and let go at once: a click still goes to the window below."""
         # Without a line the buttons stay while the pointer is on them: the next song may still be loading.
-        if not on or not (self.shown and self.area or self.b_shown): self.take_input(None); self.hide_buttons(); return
+        if not (on or island) or not (self.shown and self.area or self.b_shown): self.take_input(None); self.hide_buttons(); self.see = 1.0; return
         ax, ay, aw, ah = self.area if self.shown else (0, 0, 0, 0)
         if self.wayland:
             near = self.in_buttons
@@ -622,9 +626,13 @@ class Screen:
             root, child, x, y, wx, wy, mask = L(), L(), I(), I(), I(), I(), U()
             self.x.XQueryPointer(self.d, self.root, *map(byref, (root, child, x, y, wx, wy, mask)))
             inside = lambda x0, y0, w, h, m=0: x0 - m <= x.value < x0 + w + m and y0 - m <= y.value < y0 + h + m
+            if inside(ax, ay, aw, ah): self.over_at = now
             near = inside(ax, ay, aw, ah) or (self.b_shown and inside(*self.b_at, *self.BUTTONS, 12))
         if near: self.near_at = now
-        if now - self.near_at < (1.3 if self.wayland else 0.6): self.show_buttons(playing)
+        # An island under the pointer turns see-through, so it never hides what you want to read.
+        want, step = 0.12 if island and now - self.over_at < (1.3 if self.wayland else 0.1) else 1.0, min(0.1, now - self.see_at) / 0.15
+        self.see, self.see_at = max(want, self.see - step) if want < self.see else min(want, self.see + step), now
+        if on and now - self.near_at < (1.3 if self.wayland else 0.6): self.show_buttons(playing)
         else: self.hide_buttons()
 
     def hide_buttons(self):
@@ -713,7 +721,7 @@ class Screen:
         w = min(px(420), mw - 16); w -= w % 2
         bar, limit, small = px(30), w - px(48), max(9, s.island_size * min(max(s.translation_size, 0.6), 0.9))
         cr = c.cairo_create(self.surface)
-        middle = self.layout(cr, s, [song["title"] + (" · " + song["artist"] if song["artist"] else "")], px(12), w - 2 * px(104), 1)
+        middle = self.layout(cr, s, [song["title"] + (" · " + song["artist"] if song["artist"] else "")], px(12), w - 2 * px(104), 1) if s.island_title else None
         clock = self.layout(cr, s, [clock_text(second, song["duration"])], px(11), px(100), 1)
         line = self.layout(cr, s, [t.upper() if s.capitals else t for t in words] if words else ["Ag"], s.island_size, limit)
         first = max(line[2], self.unref_after(self.layout(cr, s, ["Ag"], s.island_size, limit)))
@@ -734,13 +742,13 @@ class Screen:
         for i in range(4):
             tall = px(14) * (0.25 if beat is None else 0.65 + 0.35 * math.sin(beat * (5.7, 7.0, 5.0, 6.3)[i] + i * 1.9))
             self.rounded(cr, px(16) + i * px(5), bar / 2 - tall / 2, px(3), tall, px(1.5)); c.cairo_fill(cr)
-        self.text(cr, s, middle[0], (w - middle[1]) / 2, (bar - middle[2]) / 2, [], 0, px(12), "#DDDDDD", 0)
+        if middle: self.text(cr, s, middle[0], (w - middle[1]) / 2, (bar - middle[2]) / 2, [], 0, px(12), "#DDDDDD", 0)
         self.text(cr, s, clock[0], w - px(16) - clock[1], (bar - clock[2]) / 2, [], 0, px(11), "#DDDDDD", 0)
         if words: self.text(cr, s, line[0], (w - line[1]) / 2, bar + px(2) + (first - line[2]) / 2, [t.upper() if s.capitals else t for t in words], sung if s.animation == "highlight" else 0, s.island_size, s.text, 0)
         else: self.unref(line[0])
         if below: self.text(cr, s, below[0], (w - below[1]) / 2, bar + px(2) + first, [], 0, small, s.translation_colour, 0)
         if self.dump: c.cairo_surface_write_to_png(c.cairo_get_group_target(cr), self.dump())
-        c.cairo_pop_group_to_source(cr); c.cairo_set_operator(cr, 1); c.cairo_paint(cr)
+        c.cairo_pop_group_to_source(cr); self.faded(cr, self.see)
         c.cairo_destroy(cr); c.cairo_surface_flush(self.surface); self.x.XFlush(self.d)
 
     def faded(self, cr, alpha):
@@ -762,6 +770,7 @@ class Screen:
         c, b, rgb = self.c, s.border, lambda k: tuple(int(k[i:i + 2], 16) / 255 for i in (1, 3, 5))
         ix, iy, iw, ih = x + b, y + b, w - 2 * b, h - 2 * b
         if iw <= 0 or ih <= 0: return
+        self.panel = iw, ih
         c.cairo_save(cr); self.rounded(cr, ix, iy, iw, ih, s.corners - b)
         if self.picture:  # It stops where the border starts, so the border never hides part of it.
             k, px, py = crop(c.cairo_image_surface_get_width(self.picture), c.cairo_image_surface_get_height(self.picture), iw, ih, s.picture_x, s.picture_y)
@@ -837,7 +846,7 @@ class Screen:
             if e.type == 12 and ours: self.b_playing = None
             elif e.type == 12: self.stale = True  # Uncovered: the picture may be gone.
             if e.type in (7, 8) and ours: self.in_buttons = e.type == 7
-            elif e.type == 7: self.near_at = time.monotonic(); self.arm_at = self.near_at + 0.5; self.take_input(None)
+            elif e.type == 7: self.near_at = self.over_at = time.monotonic(); self.arm_at = self.near_at + 0.5; self.take_input(None)
             if e.type == 4 and ours and e.key.keycode == 1: out.append(self.ACTIONS[min(2, max(0, e.key.x * 3 // self.BUTTONS[0]))])
             if e.type == 2: out.append(self.keys.get((e.key.keycode, e.key.state & ~(2 | 16) & 0xFF)))
         return [a for a in out if a]
@@ -862,13 +871,15 @@ def word_starts(words, duration):
     return out
 
 
+SAMPLE = "This is how your lyrics will look".split()
+
 class App:
     def __init__(self):
         self.s, self.lock = Settings(), threading.RLock()
         self.track, self.clock, self.position_at, self.lines, self.status = None, TickClock(), None, [], "Waiting for a player"
         self.finder, self.translator, self.search_id, self.retry_at = Lyrics(), Translator(), 0, None
         self.times, self.words, self.from_chrome, self.version = [], [], False, 0
-        self.commands = []
+        self.commands, self.page, self.looked_at = [], None, -9.0
         self.control = self.open_control()
         try: self.chrome = ChromeLink(self.on_chrome)
         except OSError: self.chrome = None; print(f"Port {PORT} is in use, so the Chrome extension cannot connect.", file=sys.stderr)
@@ -890,10 +901,12 @@ class App:
             while True:
                 k, _ = c.accept()
                 try:
-                    k.settimeout(1); m = k.recv(64).decode("ascii", "ignore")
+                    k.settimeout(1); m, answer = k.recv(64).decode("ascii", "ignore"), None
                     if m in COMMANDS: self.commands.append(m)
                     if m == "quit": os.kill(os.getpid(), signal.SIGTERM)
-                    k.sendall(self.report().encode())
+                    if m == "open":
+                        self.page = self.page or SettingsPage(self); answer = self.page.link()
+                    k.sendall((answer or self.report()).encode())
                 except OSError: pass
                 finally: k.close()
         threading.Thread(target=serve, daemon=True).start()
@@ -942,7 +955,7 @@ class App:
     def do(self, action):
         if action == "lyrics": self.s.save(show=not self.s.show)
         elif action == "translation":
-            self.s.save(translate=not self.s.translate); self.translator.load([l for _, l in self.lines] if self.s.translate else [], self.s.translation_model)
+            self.s.save(translate=not self.s.translate)
         elif self.from_chrome or not self.spotify: self.chrome and self.chrome.press(action)
         elif self.spotify.press(action): self.next_look = 0
 
@@ -963,7 +976,7 @@ class App:
         folder = os.environ.get("CAPTIONS_TEST_FRAMES")
         if folder: screen.dump = lambda: f"{folder}/{int(time.time() * 1000)}.png".encode()
         self.warn(screen.grab(self.s.keys))
-        shown, began, self.next_look, next_settings, sang = None, 0, 0, 0, 0
+        shown, began, self.next_look, next_settings, sang, seen = None, 0, 0, 0, 0, self.s.v
         paused_at = -1e9  # A song that was already paused shows nothing. Only a pause that we saw starts the 10 seconds.
         running = [True]
         for sig in (signal.SIGTERM, signal.SIGINT): signal.signal(sig, lambda *_: running.clear())
@@ -971,15 +984,15 @@ class App:
             now = time.monotonic()
             for a in screen.pressed() + [self.commands.pop(0) for _ in range(len(self.commands))]:
                 with self.lock: self.do(a)
-            if now >= next_settings:
-                next_settings = now + 0.5
-                old = dict(self.s.v)
-                if self.s.reload():
-                    with self.lock:
-                        if self.s.keys != old["keys"]: self.warn(screen.grab(self.s.keys))
-                        if self.s.font != old["font"]: screen.load_fonts()
-                        self.spell(); shown = None
-                        if self.s.translate and not old["translate"]: self.translator.load([l for _, l in self.lines], self.s.translation_model)
+            if now >= next_settings: next_settings = now + 0.5; self.s.reload()
+            if self.s.v is not seen:  # Changed by a command, a shortcut or the settings window.
+                old, seen = seen, self.s.v
+                with self.lock:
+                    if seen["keys"] != old["keys"]: self.warn(screen.grab(seen["keys"]))
+                    if seen["font"] != old["font"]: screen.load_fonts()
+                    if seen["english_letters"] != old["english_letters"]: self.spell()
+                    if (seen["translate"], seen["translation_model"]) != (old["translate"], old["translation_model"]):
+                        self.translator.load([l for _, l in self.lines] if seen["translate"] else [], seen["translation_model"])
             if self.spotify and not self.from_chrome and now >= self.next_look:
                 self.next_look = now + 1
                 st = self.spotify.state()
@@ -993,21 +1006,26 @@ class App:
                 room = self.s.translate and bool(self.lines)
                 song = dict(self.track) if self.s.island and self.s.show and self.track else None
                 second = self.clock.position(now) if song else 0
+            if now - self.looked_at < 3:  # The settings window is open: always show something to look at.
+                if self.s.island and not song: song, second = {"title": "Song name", "artist": "Artist", "duration": 215}, 83
+                if not f: f, meaning = (-1, SAMPLE, 3), "This is where the translation goes" if self.s.translate else None
+                looking = True
+            else: looking = False
             paused_at = None if playing else paused_at or now
             if f: sang = now
-            if not (f or song) or (paused_at and now - paused_at > 10): screen.hide(); shown = None
+            if not (f or song) or (paused_at and now - paused_at > 10 and not looking): screen.hide(); shown = None
             elif song:
                 # A short gap between two lines must not make the island jump.
                 words = f[1] if f else [] if self.lines and now - sang < 2.5 else None
-                want = (version, song["title"], int(second), words, f and f[2], meaning, room, int(now * 12) if playing else None, tuple(map(str, self.s.v.values())))
+                want = (version, song["title"], int(second), words, f and f[2], meaning, room, int(now * 12) if playing else None, round(screen.see, 2), tuple(map(str, self.s.v.values())))
                 if want != shown or screen.stale: screen.stale = False; screen.draw_island(self.s, song, second, words, f[2] if f else 0, meaning, room, now if playing else None); shown = want
             else:
                 line = (version, f[0])
                 if not shown or shown[0] != line: began = now if self.s.animation != "none" else 0
-                alpha = min(1.0, 0.15 + (now - began) / 0.2 * 0.85) * (1 if playing else 0.45)
+                alpha = min(1.0, 0.15 + (now - began) / 0.2 * 0.85) * (1 if playing or looking else 0.45)
                 want = (line, f[2], meaning, round(alpha, 2), tuple(map(str, self.s.v.values())))
                 if want != shown or screen.stale: screen.stale = False; screen.draw(self.s, f[1], f[2], meaning, alpha, room); shown = want
-            screen.hover(now, self.s.buttons, playing)
+            screen.hover(now, self.s.island_buttons if self.s.island else self.s.buttons, playing, bool(self.s.island))
             time.sleep(0.016 if f and not song and now - began < 0.25 else 0.04 if playing and self.times else 0.15)
         screen.hide()
         try: os.unlink(CONTROL)
@@ -1016,6 +1034,268 @@ class App:
     @staticmethod
     def warn(taken):
         if taken: print("Another app already uses: " + ", ".join(taken), file=sys.stderr)
+
+
+# ---------------------------------------------------------------- the settings window
+
+def font_names():
+    """Every font on this computer, and those the user added."""
+    try:
+        fc = lib("libfontconfig.so.1", {"FcPatternCreate": (P, []), "FcObjectSetCreate": (P, []), "FcObjectSetAdd": (I, [P, c_char_p]), "FcFontList": (P, [P, P, P]), "FcPatternGetString": (I, [P, c_char_p, I, P]),
+            "FcFontSetDestroy": (None, [P]), "FcObjectSetDestroy": (None, [P]), "FcPatternDestroy": (None, [P])}, needed=False)
+    except (OSError, AttributeError): return ["Sans", "Serif", "Monospace"]
+    pattern, want, names = fc.FcPatternCreate(), fc.FcObjectSetCreate(), set()
+    fc.FcObjectSetAdd(want, b"family"); found = fc.FcFontList(None, pattern, want)
+    if found:
+        count, fonts = c_int.from_address(found).value, c_void_p.from_address(found + 8).value
+        for i in range(count):
+            name = c_char_p()
+            if not fc.FcPatternGetString((P * count).from_address(fonts)[i], b"family", 0, byref(name)): names.add(name.value.decode("utf-8", "replace"))
+        fc.FcFontSetDestroy(found)
+    fc.FcObjectSetDestroy(want); fc.FcPatternDestroy(pattern)
+    return ["Sans", "Serif", "Monospace"] + sorted((n for n in names if n and n[0] != "."), key=str.casefold)
+
+class SettingsPage:
+    """The settings window is a page that this app serves to this computer only. Another program or web page
+    cannot use it: every request needs a key, which the window gets with a link that works once."""
+    def __init__(self, app):
+        self.app, self.key, self.links = app, secrets.token_urlsafe(24), {}
+        page = self
+        class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 30
+            def log_message(self, *a): pass
+            def do_GET(self): page.answer(self, None)
+            def do_POST(self): page.answer(self, int(self.headers.get("Content-Length") or 0) if (self.headers.get("Content-Length") or "0").isdigit() else -1)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler); self.server.daemon_threads = True
+        self.host = f"127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def link(self):
+        now, once = time.monotonic(), secrets.token_urlsafe(24)
+        self.links = {k: t for k, t in self.links.items() if now - t < 60}; self.links[once] = now
+        return f"http://{self.host}/#{once}"
+
+    def answer(self, h, size):
+        def reply(code, body, kind="text/plain; charset=utf-8"):
+            body = body if isinstance(body, bytes) else body.encode()
+            h.send_response(code)
+            for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")): h.send_header(k, v)
+            h.end_headers(); h.wfile.write(body)
+        given = h.headers.get("X-Key") or ""
+        try:
+            if h.headers.get("Host") != self.host: return reply(403, "Not allowed.")
+            if size is None and h.path == "/": return reply(200, PAGE, "text/html; charset=utf-8")
+            if h.path == "/start" and size == 0 and time.monotonic() - self.links.pop(given, -99) < 60: return reply(200, self.key)
+            if not hmac.compare_digest(given.encode("utf-8", "replace"), self.key.encode()): return reply(403, "Not allowed.")
+            if size is None: return self.look(h.path, reply)
+            if not 0 <= size <= (60_000_000 if h.path in ("/font", "/picture") else 10_000): return reply(413, "This file is too big.")
+            self.change(h, size, reply)
+        except SystemExit as e: reply(400, str(e))  # The commands behind these buttons explain problems this way.
+        except (OSError, ValueError) as e:
+            try: reply(400, f"That did not work: {e}")
+            except OSError: pass
+
+    def look(self, path, reply):
+        a, as_json = self.app, lambda d: reply(200, json.dumps(d), "application/json")
+        if path == "/state":
+            a.looked_at = time.monotonic()
+            with a.lock: song, playing = f"{a.track['title']} · {a.track['artist']}" if a.track else "", a.clock.playing
+            return as_json({"settings": a.s.v, "song": song, "playing": playing, "status": a.status, "problem": a.translator.problem, "panel": a.screen.panel, "wayland": a.screen.wayland})
+        if path == "/fonts":
+            with a.lock: return as_json(font_names())
+        if path == "/picture" and a.s.background_picture:
+            with open(os.path.join(PICTURES, a.s.background_picture), "rb") as f: return reply(200, f.read(), "image/png")
+        reply(404, "Not found.")
+
+    def change(self, h, size, reply):
+        a, s, path = self.app, self.app.s, h.path
+        s.reload()
+        if path in ("/font", "/picture"):
+            name = re.sub(r"[^\w .-]", "_", os.path.basename(urllib.parse.unquote(h.headers.get("X-Name") or "")))[-80:].lstrip(".") or "file"
+            folder = os.path.join(CACHE, "added-" + secrets.token_hex(6)); os.makedirs(folder, mode=0o700)
+            try:
+                file, left = os.path.join(folder, name), size
+                with open(file, "wb") as f:
+                    while left:
+                        part = h.rfile.read(min(left, 1 << 20))
+                        if not part: raise ValueError("the file did not arrive")
+                        f.write(part); left -= len(part)
+                (add_font if path == "/font" else add_picture)(s, file)
+            finally: shutil.rmtree(folder, ignore_errors=True)
+        else:
+            body = h.rfile.read(size).decode()
+            if path == "/press":
+                if body in COMMANDS: a.commands.append(body)
+            elif path == "/quit": reply(200, ""); os.kill(os.getpid(), signal.SIGTERM); return
+            elif path == "/setup-keys":
+                done = subprocess.run([sys.executable, os.path.abspath(__file__), "setup-keys"], capture_output=True, text=True, timeout=20)
+                return reply(200, (done.stderr + done.stdout).strip())
+            elif path == "/reset":
+                keep = ("keys", "online", "translate", "translation_model", "english_letters", "show")
+                s.save(**{k: v for k, v in DEFAULTS.items() if k not in keep}); drop_pictures()
+            elif path == "/set":
+                new = json.loads(body)
+                if not isinstance(new, dict): raise ValueError("no settings")
+                new = {k: v for k, v in new.items() if k in DEFAULTS and not (k == "background_picture" and v)}
+                if "keys" in new and not (isinstance(new["keys"], dict) and all(isinstance(k, str) and parse_keys(k) for k in new["keys"].values())): raise ValueError("use Ctrl, Alt or Super in a shortcut")
+                s.save(**new)
+                if "background_picture" in new: drop_pictures()
+            else: return reply(404, "Not found.")
+        reply(200, json.dumps(s.v), "application/json")
+
+BROWSERS = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "microsoft-edge-stable", "vivaldi", "vivaldi-stable")
+
+def open_settings():
+    """Opens the settings window, and first starts the app if it is not running."""
+    link = tell("open")
+    if link is None:
+        os.makedirs(CACHE, mode=0o700, exist_ok=True); log = os.path.join(CACHE, "app.log")
+        with open(log, "wb") as f: p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run"], stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+        for _ in range(60):
+            time.sleep(0.2); link = tell("open")
+            if link or p.poll() is not None: break
+        if not link:
+            with open(log, encoding="utf-8", errors="replace") as f: why = f.read().strip()[-600:]
+            complain("Lyric Captions could not start.\n" + why)
+    if not link.startswith("http"): complain("An older Lyric Captions is still running. Run: lyric-captions quit")
+    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "start_new_session": True}
+    for b in BROWSERS:  # These can show a page as a window of its own.
+        if shutil.which(b): subprocess.Popen([b, "--app=" + link, "--window-size=680,860"], **quiet); return
+    if shutil.which("xdg-open"): subprocess.Popen(["xdg-open", link], **quiet); return
+    print("Open this in your browser within a minute: " + link)
+
+def complain(message):
+    """Someone who clicked an icon sees no terminal, so tell the desktop too."""
+    if not sys.stderr.isatty() and shutil.which("notify-send"): subprocess.run(["notify-send", "-i", "lyric-captions", "Lyric Captions", message], timeout=5)
+    sys.exit(message)
+
+PAGE = r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lyric Captions</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f6,#141416);--card:light-dark(#fff,#1f1f23);--ink:light-dark(#17171a,#f3f3f5);--soft:light-dark(#5f5f69,#a3a3ad);--line:light-dark(#e2e2e7,#33333a);--accent:light-dark(#4f46e5,#a5b4fc);--on:light-dark(#fff,#17171a)}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,"Noto Sans",sans-serif}
+main{max-width:620px;margin:auto;padding:20px 16px 48px}
+h1{font-size:20px;margin:0}h2{font-size:13px;font-weight:600;color:var(--soft);margin:26px 4px 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.row{display:flex;align-items:center;gap:14px;min-height:50px;padding:9px 14px}.row+.row,div+.row{border-top:1px solid var(--line)}
+.row>span:first-child{flex:1}.row small,.note{display:block;color:var(--soft);font-size:13px}.note{margin:8px 4px 0}
+input[type=range]{width:min(230px,42vw);accent-color:var(--accent)}output{width:52px;text-align:right;font-variant-numeric:tabular-nums;color:var(--soft)}
+input[type=color]{width:46px;height:30px;padding:2px;border:1px solid var(--line);border-radius:7px;background:none}
+input[type=checkbox]{appearance:none;flex:none;width:42px;height:24px;margin:0;border-radius:12px;background:light-dark(#c4c4cc,#4b4b55);position:relative;transition:background .15s}
+input[type=checkbox]::after{content:"";position:absolute;inset:3px auto 3px 3px;width:18px;border-radius:9px;background:#fff;transition:translate .15s}
+input[type=checkbox]:checked{background:light-dark(#4f46e5,#6d6af0)}input[type=checkbox]:checked::after{translate:18px 0}
+button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;min-height:34px;max-width:230px}
+button:hover{border-color:var(--soft)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:16px}.top h1{flex:1}
+.now{display:flex;align-items:center;gap:8px;padding:12px 14px}.now p{flex:1;margin:0;overflow-wrap:anywhere}.now b{display:block}.now svg{width:18px;height:18px;fill:currentColor;display:block}
+.pick{display:flex;gap:4px;padding:4px;background:var(--line);border-radius:10px;flex:none}.pick button{border:0;background:none;max-width:none}.pick button[aria-pressed=true]{background:var(--card);font-weight:600}
+.wide{display:grid;grid-auto-columns:1fr;grid-auto-flow:column}
+.stage{position:relative;margin:14px;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(160deg,#3b4a75,#7b5b86 60%,#c98b72);overflow:hidden;touch-action:none;cursor:grab}
+.stage i{position:absolute;translate:-50% -50%;width:44%;height:9%;border-radius:5px;background:#fff;box-shadow:0 1px 5px #0008;font:600 clamp(9px,2.6vw,14px)/1 system-ui;color:#222;display:grid;place-items:center;white-space:nowrap}
+.crop{position:relative;margin:14px;touch-action:none;cursor:grab;overflow:hidden;border-radius:8px;width:fit-content;max-width:calc(100% - 28px);margin-inline:auto}.crop img{display:block;max-width:100%;max-height:260px}
+.crop i{position:absolute;border:2px solid #fff;box-shadow:0 0 0 999px #000a}
+.stage:focus-visible,.crop:focus-visible{outline-offset:-3px}
+#say{position:fixed;left:50%;bottom:18px;translate:-50% 0;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;max-width:90vw;white-space:pre-wrap;overflow-wrap:anywhere}
+#gone{position:fixed;inset:0;background:var(--bg);display:grid;place-content:center;text-align:center;padding:24px}
+@media(max-width:430px){.row{flex-wrap:wrap}input[type=range]{flex:1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+<div class="top"><h1>Lyric Captions</h1><label class="row" style="padding:0;min-height:0"><span>Show lyrics</span><input type="checkbox" data-k="show"></label></div>
+<div class="card now"><p><b id="song">Nothing is playing</b><small id="status" class="note" style="margin:0"></small></p>
+<button data-press="previous" aria-label="Previous song"><svg viewBox="0 0 18 18"><path d="M3 3h2.5v12H3zM15 3v12L6.5 9z"/></svg></button><button data-press="play-pause" aria-label="Play or pause"><svg viewBox="0 0 18 18"><path id="pp" d="M4 2.5v13L15 9z"/></svg></button><button data-press="next" aria-label="Next song"><svg viewBox="0 0 18 18"><path d="M12.500 3H15v12h-2.500zM3 3l8.500 6L3 15z"/></svg></button></div>
+<p class="note">Changes show at once. While this window is open and no line is on screen, a sample line shows how it looks.</p>
+
+<h2>Position</h2><div class="card"><div class="row"><div class="pick wide" style="flex:1" id="place"><button data-island="0">Floating line</button><button data-island="1">Island at the top</button></div></div>
+<div data-if="line"><div class="stage" id="stage" tabindex="0" role="application" aria-label="Your screen. Drag the line, or move it with the arrow keys"><i id="dot">Your lyrics</i></div></div>
+<div data-if="island"><label class="row"><span>Letter size</span><input type="range" data-k="island_size" min="10" max="40"><output></output></label>
+<label class="row"><span>Distance from the top edge<small>To clear your desktop's top bar</small></span><input type="range" data-k="island_top" min="0" max="120"><output></output></label>
+<label class="row"><span>Song title</span><input type="checkbox" data-k="island_title"></label>
+<label class="row"><span>Previous, pause and next buttons<small>When you point at the island</small></span><input type="checkbox" data-k="island_buttons"></label>
+<p class="note" style="margin:0;padding:9px 14px;border-top:1px solid var(--line)">Point at the island and it turns see-through. Clicks go to the window below.</p></div></div>
+
+<h2>Letters</h2><div class="card"><div class="row"><span style="flex:1 0 auto">Font</span><select id="font" aria-label="Font"></select><button id="addfont">Add…</button></div>
+<label class="row" data-if="line"><span>Size</span><input type="range" data-k="size" min="12" max="160"><output></output></label>
+<label class="row"><span>Bold</span><input type="checkbox" data-k="bold"></label><label class="row"><span>Capitals</span><input type="checkbox" data-k="capitals"></label>
+<label class="row"><span>Colour</span><input type="color" data-k="text"></label><label class="row"><span>Colour of sung words</span><input type="color" data-k="highlight"></label>
+<label class="row" data-if="line"><span>Outline</span><input type="color" data-k="outline" aria-label="Outline colour"><input type="range" data-k="outline_width" min="0" max="12" step="0.5" aria-label="Outline width"><output></output></label>
+<label class="row"><span>Animation</span><select data-k="animation"><option value="highlight">Highlight each word</option><option value="fade">Line fades in</option><option value="none">None</option></select></label></div>
+
+<div data-if="line"><h2>Background and border</h2><div class="card"><div class="row"><span>Behind the words</span><div class="pick" id="back"><button data-back="none">None</button><button data-back="colour">Colour</button><button data-back="picture">Picture</button></div></div>
+<label class="row" data-back-if="colour"><span>Colour and strength</span><input type="color" data-k="background_colour" aria-label="Background colour"><input type="range" data-k="background" min="0.05" max="1" step="0.05" data-as="%" aria-label="Background strength"><output></output></label>
+<div data-back-if="picture"><div class="crop" id="crop" tabindex="0" role="application" aria-label="Drag the frame, or move it with the arrow keys, to choose the part that shows"><img id="pic" alt=""><i id="frame"></i></div>
+<div class="row" style="border-top:1px solid var(--line)"><span>Drag the frame to choose what shows</span><button id="other">Other picture…</button></div>
+<label class="row"><span>Strength</span><input type="range" data-k="picture_strength" min="0.05" max="1" step="0.05" data-as="%"><output></output></label></div>
+<label class="row"><span>Border</span><input type="color" data-k="border_colour" aria-label="Border colour"><input type="range" data-k="border" min="0" max="20" aria-label="Border width" data-as=" px"><output></output></label>
+<label class="row"><span>Round corners</span><input type="range" data-k="corners" min="0" max="60" data-as=" px"><output></output></label>
+<label class="row"><span>Panel width<small>0 fits the words</small></span><input type="range" data-k="panel_width" min="0" max="1" step="0.05" data-as="%"><output></output></label></div></div>
+
+<h2>Translation</h2><div class="card"><label class="row"><span>English translation<small id="needs">Needs Ollama with one model on this computer</small></span><input type="checkbox" data-k="translate"></label>
+<label class="row"><span>Size, compared with the lyrics</span><input type="range" data-k="translation_size" min="0.3" max="1" step="0.05" data-as="%"><output></output></label>
+<label class="row"><span>Colour</span><input type="color" data-k="translation_colour"></label>
+<label class="row"><span>Hindi in English letters</span><input type="checkbox" data-k="english_letters"></label></div>
+
+<h2>Shortcuts</h2><div class="card" id="keys"></div><p class="note">Click a shortcut, then press the new keys. Use Ctrl, Alt or Super with another key.</p>
+<div id="wayland" hidden><p class="note">Your desktop uses Wayland, which does not let apps listen for keys. Your desktop has to do it: press this once, and again after you change a shortcut.</p><button id="setup" style="margin-top:8px">Add the shortcuts to my desktop</button></div>
+
+<h2>Behaviour</h2><div class="card"><label class="row"><span>Show lines early</span><input type="range" data-k="early" min="-3" max="3" step="0.05" data-as=" s"><output></output></label>
+<label class="row" data-if="line"><span>Buttons when you point at the lyrics</span><input type="checkbox" data-k="buttons"></label>
+<label class="row"><span>Look up lyrics on lrclib.net<small>Sends the title, artist and length of the song</small></span><input type="checkbox" data-k="online"></label></div>
+<p style="margin:26px 0 0;display:flex;gap:10px"><button id="reset">Reset look and position</button><button id="quit">Quit Lyric Captions</button></p>
+<input type="file" id="fontfile" accept=".ttf,.otf,.ttc" hidden><input type="file" id="picfile" accept="image/*" hidden>
+</main><div id="say" role="status" hidden></div><div id="gone" hidden><h1>Lyric Captions is not running</h1><p>Open it again from your app menu.</p></div>
+<script>
+const $=q=>document.querySelector(q),$$=q=>[...document.querySelectorAll(q)],names={next:"Next song",previous:"Previous song","play-pause":"Play or pause",translation:"Translation on or off",lyrics:"Lyrics on or off"};
+let v={},token=sessionStorage.t,pending={},timer=0,busy=0,picture="",box=[600,80],recording=null,hold=0,pick=""
+const say=(m,ms=6000)=>{const s=$("#say");s.textContent=m;s.hidden=!m;clearTimeout(say.t);say.t=setTimeout(()=>s.hidden=true,ms)}
+async function ask(path,body,more={}){let r
+ try{r=await fetch(path,{method:body===undefined?"GET":"POST",body,headers:{"X-Key":token||"",...more}})}catch{$("#gone").hidden=false;throw 0}
+ $("#gone").hidden=r.status!==403;if(!r.ok){const m=await r.text();if(r.status!==403)say(m);throw 0}return r}
+function send(change){Object.assign(v,change);Object.assign(pending,change);hold=Date.now()+700;paint();if(!timer)timer=setTimeout(async()=>{timer=0;const p=pending;pending={};busy++;try{v={...await(await ask("/set",JSON.stringify(p))).json(),...pending}}catch{}finally{busy--}paint()},70)}
+function paint(){for(const e of $$("[data-k]")){const x=v[e.dataset.k];if(e.type==="checkbox")e.checked=x;else if(document.activeElement!==e||e.type!=="color")e.value=x
+  if(e.type==="range"){const o=e.parentNode.querySelector("output"),a=e.dataset.as||"";if(o)o.textContent=a==="%"?Math.round(x*100)+"%":(a===" s"?(+x).toFixed(2):Math.round(x*10)/10)+a}}
+ for(const e of $$("[data-if]"))e.hidden=(e.dataset.if==="island")!==v.island
+ for(const e of $$("[data-island]"))e.setAttribute("aria-pressed",(e.dataset.island==="1")===v.island)
+ const b=v.background_picture?"picture":v.background?"colour":"none";for(const e of $$("[data-back]"))e.setAttribute("aria-pressed",e.dataset.back===b);for(const e of $$("[data-back-if]"))e.hidden=e.dataset.backIf!==b
+ const d=$("#dot");d.style.left=22+v.x*56+"%";d.style.top=5+v.y*90+"%"
+ for(const e of $$("[data-key]"))if(e!==recording)e.textContent=v.keys[e.dataset.key].split("+").map(p=>p[0].toUpperCase()+p.slice(1)).join(" + ")
+ const f=$("#font");if([...f.options].every(o=>o.value!==v.font))f.add(new Option(v.font));f.value=v.font
+ if(v.background_picture!==picture){picture=v.background_picture;if(picture)ask("/picture").then(r=>r.blob()).then(b=>{URL.revokeObjectURL($("#pic").src);$("#pic").src=URL.createObjectURL(b)}).catch(()=>{})}frame()}
+function part(){const i=$("#pic"),w=i.naturalWidth||1,h=i.naturalHeight||1,k=Math.max(box[0]/w,box[1]/h);return[box[0]/k/w,box[1]/k/h]}
+function frame(){const[a,b]=part(),s=$("#frame").style;s.width=a*100+"%";s.height=b*100+"%";s.left=(1-a)*v.picture_x*100+"%";s.top=(1-b)*v.picture_y*100+"%"}
+$("#pic").onload=frame
+const fit=(n,a=0,b=1)=>Math.round(Math.min(b,Math.max(a,n))*1000)/1000
+function drag(e,move){let on=null;e.onpointerdown=p=>{e.setPointerCapture(p.pointerId);on=[p.clientX,p.clientY];p.preventDefault();e.focus({focusVisible:false})}
+ e.onpointermove=p=>{if(on){const r=e.getBoundingClientRect();move((p.clientX-on[0])/r.width,(p.clientY-on[1])/r.height);on=[p.clientX,p.clientY]}};e.onpointerup=e.onpointercancel=()=>on=null
+ e.onkeydown=k=>{const s={ArrowLeft:[-.02,0],ArrowRight:[.02,0],ArrowUp:[0,-.02],ArrowDown:[0,.02]}[k.key];if(s){k.preventDefault();move(...s)}}}
+drag($("#stage"),(x,y)=>send({x:fit(v.x+x/.56),y:fit(v.y+y/.9,.02,.98)}))
+drag($("#crop"),(x,y)=>{const[a,b]=part();send({picture_x:a>.999?.5:fit(v.picture_x+x/(1-a)),picture_y:b>.999?.5:fit(v.picture_y+y/(1-b))})})
+for(const e of $$("[data-k]"))e.addEventListener("input",()=>send({[e.dataset.k]:e.type==="checkbox"?e.checked:e.type==="range"?+e.value:e.value}))
+for(const e of $$("[data-island]"))e.onclick=()=>send({island:e.dataset.island==="1"})
+for(const e of $$("[data-press]"))e.onclick=()=>ask("/press",e.dataset.press).catch(()=>{})
+for(const e of $$("[data-back]"))e.onclick=()=>e.dataset.back==="picture"?v.background_picture||$("#picfile").click():send(e.dataset.back==="none"?{background_picture:"",background:0}:{background_picture:"",background:v.background||.6})
+$("#other").onclick=()=>$("#picfile").click();$("#addfont").onclick=()=>$("#fontfile").click();$("#font").onchange=e=>send({font:e.target.value})
+async function upload(e,path){const f=e.target.files[0];e.target.value="";if(!f)return;say("Adding "+f.name+"…",60000);busy++
+ try{v=await(await ask(path,f,{"X-Name":encodeURIComponent(f.name)})).json();say("");if(path==="/font")await fonts()}catch{}finally{busy--}paint()}
+$("#picfile").onchange=e=>upload(e,"/picture");$("#fontfile").onchange=e=>upload(e,"/font")
+async function fonts(){const l=await(await ask("/fonts")).json();$("#font").replaceChildren(...l.map(n=>new Option(n)))}
+for(const k in names){const r=document.createElement("div"),s=document.createElement("span"),b=document.createElement("button");r.className="row";s.textContent=names[k];b.dataset.key=k;b.setAttribute("aria-label",names[k]);r.append(s,b);$("#keys").append(r)
+ b.onclick=()=>{recording=b;b.textContent="Press the keys…"};b.onblur=()=>{if(recording===b){recording=null;paint()}}
+ b.onkeydown=e=>{if(recording!==b)return;e.preventDefault();if(["Control","Alt","Shift","Meta","AltGraph"].includes(e.key))return;if(e.key==="Escape"){recording=null;return paint()}
+  const n=/^Key[A-Z]$/.test(e.code)?e.code[3].toLowerCase():/^Digit\d$/.test(e.code)?e.code[5]:{ArrowLeft:"Left",ArrowRight:"Right",ArrowUp:"Up",ArrowDown:"Down"," ":"space",Enter:"Return",PageUp:"Prior",PageDown:"Next"}[e.key]||(/^F\d+$|^(Home|End|Insert|Delete)$/.test(e.key)?e.key:"")
+  const c=[e.ctrlKey&&"ctrl",e.altKey&&"alt",e.shiftKey&&"shift",e.metaKey&&"super",n].filter(Boolean).join("+")
+  if(!n)return say("That key cannot be used. Try a letter, a number, an arrow or F1 to F12.");if(!(e.ctrlKey||e.altKey||e.metaKey))return say("Hold Ctrl, Alt or Super as well.")
+  if(Object.keys(names).some(o=>o!==k&&v.keys[o]===c))return say("You already use these keys for something else here.")
+  recording=null;send({keys:{...v.keys,[k]:c}})}}
+$("#setup").onclick=async()=>{try{say(await(await ask("/setup-keys","")).text(),20000)}catch{}}
+$("#reset").onclick=e=>{if(e.target.dataset.sure){delete e.target.dataset.sure;e.target.textContent="Reset look and position";ask("/reset","").then(r=>r.json()).then(n=>{v=n;paint()}).catch(()=>{})}else{e.target.dataset.sure=1;e.target.textContent="Press again to reset";setTimeout(()=>{delete e.target.dataset.sure;e.target.textContent="Reset look and position"},4000)}}
+$("#quit").onclick=()=>ask("/quit","").then(()=>$("#gone").hidden=false).catch(()=>{})
+async function look(){if(document.hidden)return;try{const s=await(await ask("/state")).json();if(!busy&&!timer&&Date.now()>hold)v=s.settings
+ box=s.panel||box;$("#song").textContent=s.song||"Nothing is playing";$("#status").textContent=s.status;$("#needs").textContent=s.problem||"Made on this computer by Ollama";$("#wayland").hidden=!s.wayland;$("#pp").setAttribute("d",s.playing?"M4 3h3.500v12H4zM10.500 3H14v12h-3.500z":"M4 2.500v13L15 9z");paint()}catch{}}
+(async()=>{const once=location.hash.slice(1);if(once){history.replaceState(null,"","/");token=once;try{token=sessionStorage.t=await(await ask("/start","")).text()}catch{return}}await look();await fonts().catch(()=>{});paint();setInterval(look,1000);document.onvisibilitychange=look})()
+</script>
+"""
 
 
 # ---------------------------------------------------------------- commands
@@ -1100,7 +1380,8 @@ def drop_pictures(keep=""):
 
 HELP = f"""Lyric Captions {VERSION}
 
-  lyric-captions                     start
+  lyric-captions                     start, or open the settings window if it is running
+  lyric-captions open                open the settings window, and start the app if needed
   lyric-captions {" | ".join(COMMANDS)}
   lyric-captions status              what is playing and whether lyrics were found
   lyric-captions set NAME VALUE      change a setting, for example: set size 50
@@ -1115,7 +1396,8 @@ HELP = f"""Lyric Captions {VERSION}
 """
 
 def main(args):
-    if not args:
+    if args == ["open"] or (not args and tell("status")): return open_settings()
+    if not args or args == ["run"]:
         if os.environ.get("XDG_SESSION_TYPE") == "wayland": print("Wayland: run `lyric-captions setup-keys` once for keyboard shortcuts.", file=sys.stderr)
         return App().run()
     if args[0] in COMMANDS or args[0] in ("status", "quit"):

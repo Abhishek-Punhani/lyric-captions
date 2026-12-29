@@ -28,6 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        half: [1, 2]
+        image: ["ubuntu:24.04", "debian:12", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed"]
         # The first part of each command is what install.sh tells people to install. The second part is for the test only.
         include:
           - image: ubuntu:24.04
@@ -40,12 +42,12 @@ jobs:
             setup: pacman -Syu --noconfirm --needed python libx11 libxfixes libxrandr cairo pango glib2 && pacman -S --noconfirm --needed xorg-server-xvfb dbus libxtst noto-fonts
           - image: opensuse/tumbleweed
             setup: zypper -nq install python3 libX11-6 libXfixes3 libXrandr2 libcairo2 libpango-1_0-0 libgio-2_0-0 && zypper -nq install curl tar gzip gawk xorg-x11-server-Xvfb dbus-1-daemon libXtst6 google-noto-sans-fonts
-    name: linux (${{ matrix.image }})
+    name: linux (${{ matrix.image }}, half ${{ matrix.half }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: scripts/package.sh linux sums
-      - run: docker run --rm -v "$PWD:/r:ro" "$IMAGE" sh -c "($SETUP) >/dev/null && bash /r/Tests/linux/run.sh"
+      - run: docker run --rm -v "$PWD:/r:ro" "$IMAGE" sh -c "($SETUP) >/dev/null && bash /r/Tests/linux/run.sh ${{ matrix.half }}"
         env:
           IMAGE: ${{ matrix.image }}
           SETUP: ${{ matrix.setup }}

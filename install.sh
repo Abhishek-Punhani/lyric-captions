@@ -123,13 +123,14 @@ Install them, then run this installer again:
     mkdir -p "$(dirname "$BIN")" "$DATA/applications" "$DATA/icons/hicolor/scalable/apps"
     was_running=; [ -x "$BIN" ] && "$BIN" quit >/dev/null 2>&1 && was_running=1 && sleep 1
     cp "$TMP/new/lyric-captions" "$BIN.new"; chmod 755 "$BIN.new"; mv "$BIN.new" "$BIN"
+    if grep -q '"open"' "$BIN"; then open=" open"; else open=; fi # Older releases have no settings window.
     cp "$TMP/new/lyric-captions.svg" "$DATA/icons/hicolor/scalable/apps/lyric-captions.svg"
     cat > "$DATA/applications/lyric-captions.desktop" <<D
 [Desktop Entry]
 Type=Application
 Name=Lyric Captions
 Comment=Lyrics of the playing song, over every window
-Exec="$BIN"
+Exec="$BIN"$open
 Icon=lyric-captions
 Terminal=false
 Categories=AudioVideo;Audio;
@@ -145,8 +146,9 @@ D
     if [ -n "${LYRIC_CAPTIONS_NO_START:-}" ] || [ -z "${DISPLAY:-}" ]; then
         say "Start it from your app menu, or with:  $run"
     else
-        nohup "$BIN" >/dev/null 2>&1 &
-        say "It is running. Commands:  $run help"
+        # The first time, show the settings window, so that there is something to see.
+        if [ -n "$was_running" ]; then nohup "$BIN" >/dev/null 2>&1 & else nohup "$BIN"$open >/dev/null 2>&1 & fi
+        say "It is running. Click Lyric Captions in your app menu for the settings."
     fi
 }
 

@@ -27,8 +27,12 @@ On **Wayland** (Ubuntu and Fedora use it by default) an app may not listen for k
 
 **Or use the pointer:** hold it over the lyrics or the island, and previous, pause and next buttons appear. `lyric-captions set buttons off` stops that. On Wayland a click made in the very moment the pointer arrives can land on the lyrics instead of the window below.
 
-## Look and position
-Changes show at once:
+## Settings window
+Click **Lyric Captions** in your app menu, or run `lyric-captions open`. It starts the app if needed. Font, colours, picture, border, position, island, shortcuts: everything is there, and changes show at once.
+
+The window is a page that the app makes for this computer only; it opens in Chrome, Chromium, Brave, Edge or Vivaldi as a window of its own, or else in your browser.
+
+## The same from a terminal
 
     lyric-captions set size 50
     lyric-captions set y 0.1            # 0 is the top, 1 is the bottom
@@ -45,9 +49,11 @@ Changes show at once:
     lyric-captions set island on        # small lyrics at the top, with moving bars, the song and its time
     lyric-captions set island_size 18   # 10 to 40
     lyric-captions set island_top 34    # lower, if it covers your desktop's top bar
+    lyric-captions set island_title off    # no song title
+    lyric-captions set island_buttons off  # no buttons when you point at it
     lyric-captions set island off       # back to the floating line
 
-Clicks go through it. The bars move while music plays, but do not follow the sound. Position, background and border are for the floating line only.
+Point at it and it turns see-through. Clicks go through it. The bars move while music plays, but do not follow the sound. Position, background and border are for the floating line only.
 
 ### Pictures and fonts
 A picture is cut to fit, never stretched. JPEG needs the gdk-pixbuf library, which most desktops have; PNG always works.

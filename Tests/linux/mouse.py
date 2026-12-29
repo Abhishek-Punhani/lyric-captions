@@ -36,6 +36,10 @@ def on_line():
     if line: move(line[1] + line[3] // 2 + 3 * (int(time.time() * 20) % 2), line[2] + line[4] // 2)
     return line and buttons()
 check("pointing at the lyrics shows the buttons", wait(on_line, 15), line)
+x.XGetImage.restype = C.c_void_p; x.XGetPixel.restype = U; x.XGetPixel.argtypes = [C.c_void_p, I, I]
+def solid():  # How solid the top of the island is, 0 to 255.
+    w = find(b"Lyric Captions"); return x.XGetPixel(x.XGetImage(d, U(w[0]), w[3] // 2, 1, 1, 1, U(0xFFFFFFFF), 2), 0, 0) >> 24 if w else -1
+if LABEL == "the island": time.sleep(0.4); check("it is see-through under the pointer", 20 <= solid() <= 45, solid())
 time.sleep(0.1); passed = [under() != line[0] for _ in range(60) if not time.sleep(0.02)]
 check("clicks on the words still go through", sum(passed) >= 0.85 * len(passed), f"{sum(passed)} of {len(passed)}")
 b = buttons()
@@ -47,4 +51,5 @@ if b:
         check(f"the {('left', 'middle', 'right')[third]} button is {name}", wait(lambda: log().count(name) == before + 1), log())
         time.sleep(0.4)
 move(3, 600); check("they go away again", wait(lambda: not buttons(), 3))
+if LABEL == "the island": check("and it is solid again", wait(lambda: solid() == 255, 6), solid())
 sys.exit(bad)
