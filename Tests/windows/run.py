@@ -1,6 +1,6 @@
 """Installs Lyric Captions on Windows the way a user does, then drives the real app: a pretend Chrome link, real keys,
 a real pointer, the settings window, and Windows' media controls. Only for a test machine: it installs into this account."""
-import base64, ctypes as C, functools, glob, http.client, http.server, json, os, re, socket, struct, subprocess, sys, threading, time, traceback, zlib
+import base64, ctypes as C, functools, glob, http.client, http.server, json, os, re, shutil, socket, struct, subprocess, sys, threading, time, traceback, zlib
 from ctypes import wintypes as W
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")); OUT = os.path.join(REPO, "dist", "windows-test"); os.makedirs(OUT, exist_ok=True)
 APP = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Lyric Captions"); PY, MAIN = APP + r"\runtime\python.exe", APP + r"\app.pyw"
@@ -63,7 +63,9 @@ class Chrome:
         except OSError: pass
 
 def screenshot(name):
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -A System.Windows.Forms,System.Drawing; Add-Type '[System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name D -Namespace N; [N.D]::SetProcessDPIAware(); $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size,([Drawing.CopyPixelOperation]::SourceCopy -bor [Drawing.CopyPixelOperation]::CaptureBlt)); $i.Save('%s\\%s.png')" % (OUT, name)], capture_output=True, timeout=40)
+    own = glob.glob(OUT + r"\1*.png")
+    if own: shutil.copyfile(max(own, key=os.path.getmtime), f"{OUT}\\app-{name}.png")
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -A System.Windows.Forms,System.Drawing; Add-Type '[System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name D -Namespace N; [N.D]::SetProcessDPIAware(); $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height,([Drawing.Imaging.PixelFormat]::Format24bppRgb); $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('%s\\%s.png')" % (OUT, name)], capture_output=True, timeout=40)
 
 def installer():
     serve(8090, os.path.join(REPO, "dist", "release"))
@@ -123,6 +125,10 @@ def settings(c):
     ask("/reset", "", key); check("reset takes the picture away", saved()["background_picture"] == "" and saved()["font"] == "Sans")
     code, out = app(); check("a second start opens the settings instead", code == 0 and wait(lambda: len(open(opened).read().split("--app")) >= 3), out)
 
+def players():
+    code = "import sys,importlib.machinery as m,importlib.util as u;s=u.spec_from_loader('a',m.SourceFileLoader('a',sys.argv[1]));a=u.module_from_spec(s);s.loader.exec_module(a);p=a.Spotify();p.WANT='?';p.session();l=p.get(p.manager,7);n=p.get(l,7,a.c_uint32).value;print('players:',[p.string(p.get(l,6,a.c_void_p,i),6) for i in range(n)])"
+    r = subprocess.run([PY, "-c", code, MAIN], capture_output=True, text=True, timeout=20); return (r.stdout + r.stderr)[-600:]
+
 def media():
     """A pretend player in Windows' media controls."""
     script = r'''
@@ -133,7 +139,7 @@ $null=[Windows.Media.SystemMediaTransportControlsTimelineProperties,Windows.Medi
 Write-Output 'ready'; Start-Sleep 25'''
     p = subprocess.Popen(["powershell", "-NoProfile", "-Command", script], stdout=open(OUT + r"\media.log", "w"), stderr=subprocess.STDOUT)
     try:
-        ok = wait(lambda: "Mangoes" in app("status")[1], 14); check("follows a player in Windows' media controls", ok, app("status")[1] + " | " + open(OUT + r"\media.log").read()[-900:])
+        ok = wait(lambda: "Mangoes" in app("status")[1], 14); check("follows a player in Windows' media controls", ok, app("status")[1] + " | " + open(OUT + r"\media.log").read()[-900:] + " | " + (("") if ok else players()))
         if ok: check("at the right moment", wait(window, 5), window()); screenshot("media")
     finally: p.kill()
     check("and lets go when it closes", wait(lambda: "Waiting" in app("status")[1], 8), app("status"))
@@ -161,5 +167,5 @@ except Exception: traceback.print_exc(); bad = 1; screenshot("failed")
 finally:
     fakes.kill()
     print("--- app said\n" + (open(OUT + r"\app.log").read()[-6000:] if os.path.isfile(OUT + r"\app.log") else ""))
-    for f in glob.glob(OUT + r"\1*.png")[3:]: os.unlink(f)
+    for f in glob.glob(OUT + r"\1*.png"): os.unlink(f)
 sys.exit(bad)

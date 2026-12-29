@@ -17,6 +17,7 @@
     function OursIs($folder) { $m = Join-Path $folder 'manifest.json'; (Test-Path $m) -and ((Get-Content $m -Raw) -match '"Lyric Captions Link"') }
     function StopApp { # Only the copy in this folder.
         if (-not (Test-Path $python)) { return }
+        $ErrorActionPreference = 'SilentlyContinue' # "Not running" is fine here.
         & $python $main quit 2>$null | Out-Null
         foreach ($i in 1..20) {
             $left = Get-Process pythonw, python -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$app\", 'OrdinalIgnoreCase') }

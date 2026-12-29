@@ -158,7 +158,7 @@ for f, r, a in ((user.DefWindowProcW, LRESULT, [W.HWND, c_uint, C.c_size_t, C.c_
 
 class Surface:
     """The picture of one see-through window. Drawing stays out of sight until flush() hands it to Windows."""
-    def __init__(self, window, w, h): self.window, self.at, self.alpha, self.dc = window, (0, 0), 1.0, None; self.resize(w, h)
+    def __init__(self, window, w, h): self.window, self.at, self.alpha, self.dc, self.waiting = window, (0, 0), 1.0, None, False; self.resize(w, h)
     def resize(self, w, h):
         self.free(); self.w, self.h = max(1, int(w)), max(1, int(h))
         self.dc, bits = gdi.CreateCompatibleDC(None), c_void_p()
@@ -172,6 +172,8 @@ class Surface:
     def flush(self):
         G("Flush", self.g, 1)
         user.UpdateLayeredWindow(self.window, None, byref(W.POINT(*self.at)), byref(W.SIZE(self.w, self.h)), self.dc, byref(W.POINT(0, 0)), 0, byref(Blend(0, 0, round(min(max(self.alpha, 0), 1) * 255), 1)), 2)
+        if self.waiting: self.waiting = False; self.top()
+    def top(self): user.SetWindowPos(self.window, c_void_p(-1), 0, 0, 0, 0, 0x53)  # No size, no move, no focus; show
 
 class Pen:
     """What is being drawn: the path, the colour or picture, and the place."""
@@ -232,9 +234,9 @@ class Windows:
     """The few window calls that the shared code makes. `d` is unused; a window goes by its picture."""
     def __init__(self): self.surface = {}
     def XMoveResizeWindow(self, d, w, x, y, *_): self.surface[w].at = int(x), int(y)
-    def XMapRaised(self, d, w): user.SetWindowPos(w, c_void_p(-1), 0, 0, 0, 0, 0x53)  # On top; no size, no move, no focus; show
-    XRaiseWindow = XMapRaised
-    def XUnmapWindow(self, d, w): user.ShowWindow(w, 0)
+    def XMapRaised(self, d, w): self.surface[w].waiting = True  # It appears with its new picture, never with the old one.
+    def XRaiseWindow(self, d, w): self.surface[w].top()
+    def XUnmapWindow(self, d, w): self.surface[w].waiting = False; user.ShowWindow(w, 0)
     def XFlush(self, d): pass
     def XQueryPointer(self, d, root, *out):
         p = W.POINT(); user.GetCursorPos(byref(p)); out[2]._obj.value, out[3]._obj.value = p.x, p.y; return 1
