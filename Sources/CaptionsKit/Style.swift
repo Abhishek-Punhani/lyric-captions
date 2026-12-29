@@ -33,7 +33,7 @@ struct CaptionStyle: Codable, Equatable, Sendable {
     var border = 0.0, borderColor = "#FFFFFF", corner = 10.0 // Points. The border is inside the panel's edge.
     var motion = CaptionMotion.karaoke
     var x = 0.5, y = 0.1
-    var island = false, islandSize = 15.0 // Small lyrics around the notch, instead of the floating line.
+    var island = false, islandSize = 15.0, islandTitle = true // Small lyrics around the notch, instead of the floating line.
     var display = ""
     var subText = "#FFFFFF", subSize = 0.6 // The translation: colour, and size compared with the lyrics.
     var lead = 0.15
@@ -117,6 +117,7 @@ final class CaptionSettings: ObservableObject {
     @Published var style: CaptionStyle { didSet { store.set(try? JSONEncoder().encode(style), forKey: "style"); onChange?() } }
     @Published var captionsOn: Bool { didSet { store.set(captionsOn, forKey: "captionsOn"); onChange?() } }
     @Published var hoverButtons: Bool { didSet { store.set(hoverButtons, forKey: "hoverButtons"); onChange?() } }
+    @Published var islandButtons: Bool { didSet { store.set(islandButtons, forKey: "islandButtons"); onChange?() } }
     @Published var online: Bool { didSet { store.set(online, forKey: "online"); onOnline?() } }
     @Published var translate: Bool { didSet { store.set(translate, forKey: "translate"); onTranslate?() } }
     @Published var englishLetters: Bool { didSet { store.set(englishLetters, forKey: "englishLetters"); onLetters?() } }
@@ -134,6 +135,8 @@ final class CaptionSettings: ObservableObject {
         style = CaptionStyle.load(store.data(forKey: "style"))
         captionsOn = store.bool(forKey: "captionsOn")
         hoverButtons = store.bool(forKey: "hoverButtons")
+        // Before 0.3.0 one switch was for both the line and the island.
+        islandButtons = store.object(forKey: "islandButtons") == nil ? store.bool(forKey: "hoverButtons") : store.bool(forKey: "islandButtons")
         online = store.bool(forKey: "online")
         translate = store.bool(forKey: "translate")
         englishLetters = store.bool(forKey: "englishLetters")

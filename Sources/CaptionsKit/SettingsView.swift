@@ -85,6 +85,9 @@ struct CaptionSettingsView: View {
                 Picker("Show lyrics", selection: $settings.style.island) { Text("As a floating line").tag(false); Text("In an island at the top").tag(true) }
                 if settings.style.island {
                     slider("Letter size", whole(\.islandSize), 11...28, "\(Int(settings.style.islandSize))")
+                    Toggle("Song title", isOn: $settings.style.islandTitle)
+                    Toggle("Previous, pause and next buttons", isOn: $settings.islandButtons)
+                    Text("Point at the island and it turns see-through; the buttons appear below it. Clicks go to the window behind.").font(.caption).foregroundStyle(.secondary)
                     Text("Wraps around the notch, with the song and its time. On a display without a notch it hangs from the top edge. The bars move while music plays, but do not follow its sound.").font(.caption).foregroundStyle(.secondary)
                 } else {
                 HStack {
@@ -106,7 +109,7 @@ struct CaptionSettingsView: View {
             }
             Section("Behaviour") {
                 slider("Show lines early", $settings.style.lead, -3...3, String(format: "%+.2f s", settings.style.lead))
-                Toggle("Show buttons when the pointer is over the lyrics", isOn: $settings.hoverButtons)
+                if !settings.style.island { Toggle("Show buttons when the pointer is over the lyrics", isOn: $settings.hoverButtons) }
                 Toggle("Look up lyrics on lrclib.net", isOn: $settings.online)
                 Text("Sends the title, artist and length of the song that is playing. Nothing else leaves this Mac.").font(.caption).foregroundStyle(.secondary)
                 Button("Reset look and position") { settings.style = CaptionStyle() }

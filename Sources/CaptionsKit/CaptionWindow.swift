@@ -147,7 +147,7 @@ final class CaptionWindow {
         strip.island.line?.sing(c == Self.sample ? 3 : word)
         addMeaning(animated: animated)
         panel.orderFrontRegardless()
-        watchMouse(settings.hoverButtons)
+        watchMouse(true)
         dim()
     }
 
@@ -176,7 +176,8 @@ final class CaptionWindow {
     private var lineOnScreen: NSRect? { strip.area.map { panel.convertToScreen($0) } }
 
     private func watchMouse(_ on: Bool) {
-        if !on { monitors.forEach(NSEvent.removeMonitor); monitors = []; buttons?.orderOut(nil); return }
+        if !on { monitors.forEach(NSEvent.removeMonitor); monitors = []; buttons?.orderOut(nil); strip.island.fade(false); return }
+        if !wantsButtons { buttons?.orderOut(nil) }
         guard monitors.isEmpty else { return }
         // Mouse movement needs no permission, unlike keys. Only the pointer's place is looked at.
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in MainActor.assumeIsolated { self?.pointerMoved(NSEvent.mouseLocation) } }) { monitors.append(m) }
@@ -187,10 +188,13 @@ final class CaptionWindow {
     /// The buttons stay under the pointer while the next song loads, so they can be pressed again.
     private var isOnButtons: Bool { buttons.map { $0.isVisible && $0.frame.contains(pointer()) } ?? false }
 
+    private var wantsButtons: Bool { settings.style.island ? settings.islandButtons : settings.hoverButtons }
+
     func pointerMoved(_ p: NSPoint) {
+        strip.island.fade(!strip.island.isHidden && panel.alphaValue > 0 && lineOnScreen?.contains(p) == true)
         guard panel.alphaValue > 0 || buttons?.isVisible == true else { return }
         let line = lineOnScreen, over = line?.contains(p) == true || (buttons?.isVisible == true && buttons!.frame.insetBy(dx: -12, dy: -12).contains(p))
-        if over { hideButtons?.invalidate(); hideButtons = nil; if let line { showButtons(near: line) } }
+        if over { hideButtons?.invalidate(); hideButtons = nil; if let line, wantsButtons { showButtons(near: line) } }
         else if buttons?.isVisible == true, hideButtons == nil {
             hideButtons = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.buttons?.orderOut(nil); self?.hideButtons = nil }

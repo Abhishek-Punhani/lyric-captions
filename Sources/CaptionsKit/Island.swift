@@ -90,7 +90,7 @@ final class IslandView: NSView {
     }
     private func small(_ s: CaptionStyle) -> CaptionStyle { var t = s; t.size = max(9, s.size * s.subSize.clamped(0.6, 0.9)); t.text = s.subText; t.motion = s.motion == .none ? .none : .fade; t.capitals = false; return t }
     static func lyric(_ s: CaptionStyle) -> CaptionStyle { var t = s; t.size = s.islandSize; t.outlineWidth = 0; t.shadow = false; return t }
-    private var titleRow: Double { notch.isReal ? 20 : 0 }
+    private var titleRow: Double { notch.isReal && style.islandTitle ? 20 : 0 }
     private var wordsTop: Double { Self.above + notch.height + titleRow }
     private func height(open: Bool) -> Double {
         let lyric = Self.lyric(style)
@@ -119,6 +119,7 @@ final class IslandView: NSView {
             shrink = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { guard let self else { return }; self.resize(w, open: false, inside, animated: !calm) } }
         } else { resize(w, open: false, inside, animated: false) }
         bars.color = NSColor(hex: s.highlight)
+        title.isHidden = !s.islandTitle
         placeTop(w)
         run(moving, calm: calm)
     }
@@ -130,9 +131,17 @@ final class IslandView: NSView {
         v.setFrameOrigin(NSPoint(x: ((room + 48 - v.frame.width) / 2).rounded(), y: line.frame.maxY - 6))
         addSubview(v); v.enter(); sub = v
     }
+    /// Under the pointer the island turns see-through, so it never hides what the user wants to read.
+    static let faint = 0.12
+    private(set) var isFaint = false
+    func fade(_ on: Bool) {
+        guard on != isFaint else { return }
+        isFaint = on
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = on ? Self.faint : 1 }
+    }
     func hide() {
         guard !isHidden else { return }
-        isHidden = true; line?.removeFromSuperview(); sub?.removeFromSuperview(); line = nil; sub = nil
+        fade(false); isHidden = true; line?.removeFromSuperview(); sub?.removeFromSuperview(); line = nil; sub = nil
         shrink?.invalidate(); run(false, calm: true)
     }
     /// The bars and the time stand still while the music does.

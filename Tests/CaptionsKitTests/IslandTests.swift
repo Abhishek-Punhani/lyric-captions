@@ -61,4 +61,32 @@ import Testing
         s.style.island = true; #expect(w.strip.line == nil && w.strip.island.line != nil)
         s.style.island = false; #expect(w.strip.line != nil && w.strip.island.isHidden)
     }
+
+    @Test func pointingAtItMakesItSeeThrough() async throws {
+        let (s, w) = make(); defer { w.panel.orderOut(nil) }
+        s.style.island = true; w.isPlaying = true; w.song = song; w.show(Caption(id: 0, words: ["hello"]))
+        try await Task.sleep(for: .milliseconds(400))
+        let i = w.strip.island, on = w.panel.convertToScreen(i.frame), over = NSPoint(x: on.midX, y: on.minY + 10)
+        w.pointerMoved(over); #expect(i.isFaint && w.buttonsPanel?.isVisible == true)
+        for _ in 0..<50 where i.alphaValue > 0.13 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(abs(i.alphaValue - IslandView.faint) < 0.01)
+        w.show(Caption(id: 1, words: ["next"])); #expect(i.isFaint) // A new line does not make it solid again.
+        w.pointerMoved(NSPoint(x: on.midX, y: on.minY - 300)); #expect(!i.isFaint)
+        s.islandButtons = false; #expect(w.buttonsPanel?.isVisible == false)
+        w.pointerMoved(over); #expect(i.isFaint && w.buttonsPanel?.isVisible == false)
+        s.style.island = false; #expect(!i.isFaint)
+    }
+
+    @Test func titleIsOptional() {
+        let (s, w) = make(); defer { w.panel.orderOut(nil) }
+        s.style.island = true; w.isPlaying = true; w.song = song; w.show(Caption(id: 0, words: ["hello"])); w.rebuild()
+        let i = w.strip.island, tall = i.frame.height, top = i.line!.frame.minY; #expect(!i.title.isHidden)
+        s.style.islandTitle = false; #expect(i.title.isHidden && i.frame.height == tall - 20 && i.line!.frame.minY == top - 20)
+    }
+
+    @Test func buttonsSwitchedOffBeforeStayOff() {
+        let store = UserDefaults(suiteName: "test-\(UUID().uuidString)")!; store.set(false, forKey: "hoverButtons")
+        #expect(!CaptionSettings(store).islandButtons)
+        store.set(true, forKey: "islandButtons"); #expect(CaptionSettings(store).islandButtons)
+    }
 }
