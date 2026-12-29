@@ -25,7 +25,7 @@
 - **English translation** in smaller letters below, made on your own computer.
 - **English letters for Hindi.** होना था shows as "hona tha".
 - **Change the song from any app** with a keyboard shortcut, or point at the lyrics to get previous, pause and next buttons.
-- **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Linux and on displays without a notch.
+- **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Linux and on displays without a notch. Point at it and it turns see-through. The song title and the buttons can be switched off.
 - **Your look.** Size, colours, outline, animation, position and timing. Add your own font file. Put a colour or your own picture behind the words, with a border if you like.
 - **Out of sight when paused.** The line goes away 10 seconds after you pause.
 - **Private.** No account, no Spotify login, no statistics.
@@ -63,7 +63,7 @@ Linux needs Python 3.9 or later and X11 or XWayland. If a system library is miss
 
 <p align="center"><img src="docs/looks.jpg" alt="Three looks: a blue panel with a gold border, a sunset picture with a white border, and an added font with a thin border" width="640"></p>
 
-| | macOS: speech bubble > **Settings** | Linux: in a terminal |
+| | macOS: speech bubble > **Settings** | Linux: click the app's icon, or in a terminal |
 |---|---|---|
 | Island at the top | **Position** > In an island at the top, or **Island at the Top** in the menu | `lyric-captions set island on`, and `island_size` |
 | Your own font (.ttf, .otf) | **Look** > Add Font… | `lyric-captions font FILE` |
@@ -71,7 +71,7 @@ Linux needs Python 3.9 or later and X11 or XWayland. If a system library is miss
 | Your own picture | **Background and border** > Picture | `lyric-captions background FILE` |
 | Border and round corners | **Background and border** | `lyric-captions set border 4`, `border_colour`, `corners` |
 
-A picture is never stretched. If it is bigger than the panel, the rest is cut off: on a Mac, drag the marked part to choose what shows; on Linux use `lyric-captions set picture_y 0.3` (0 is the top, 1 the bottom). Fonts and pictures are copied into the app's own folder and stay on your computer.
+A picture is never stretched. If it is bigger than the panel, the rest is cut off: drag the frame in the settings to choose what shows. Fonts and pictures are copied into the app's own folder and stay on your computer.
 
 The island always stays black, so the background and border are for the floating line. Its bars move while music plays, but do not follow the sound. On Linux it covers the middle of a top bar, such as GNOME's clock; `lyric-captions set island_top 34` moves it below.
 
@@ -95,13 +95,15 @@ Then remove **Lyric Captions Link** in `chrome://extensions`. Your settings and 
 | ⌃⌥T | Ctrl+Alt+T | Translation on or off |
 | ⌃⌥L | Ctrl+Alt+L | Lyrics on or off |
 
-You can change all of them: on a Mac in **Settings**, on Linux with `lyric-captions set next ctrl+alt+Right`.
+You can change all of them: on a Mac in **Settings**, on Linux in the settings window.
 
 ## Make it yours
 
 **Mac:** click the speech bubble in the menu bar. **Settings** has the look, timing and shortcuts. **Move Captions** lets you drag the line anywhere.
 
-**Linux:** changes show at once.
+<p align="center"><img src="docs/settings-linux.png" alt="The settings window on Linux: the song that is playing, a small screen on which you drag the lyrics, and the letters' font, size and colours" width="420"></p>
+
+**Linux:** click **Lyric Captions** in your app menu to open the settings window. Changes show at once. You can also use commands:
 
 ```sh
 lyric-captions set size 50
@@ -118,7 +120,8 @@ lyric-captions settings                  # everything you can change
 |---|---|
 | No lyrics at all | Reload the Spotify tab. Then look at the menu bar menu (Mac) or run `lyric-captions status` (Linux): it says what the app sees |
 | No lyrics for one song | [LRCLIB](https://lrclib.net) may not have it. You can add it there, or use your own file |
-| Lyrics early or late | Change the timing in Settings, or `lyric-captions set early 0.5` on Linux |
+| Lyrics early or late | Change the timing in Settings, on the Mac and on Linux |
+| Clicking the icon on Linux shows nothing | Update to 0.3.0 or later: the icon opens the settings window |
 | No translation on a Mac | It needs macOS 26, and Apple Intelligence or the language downloaded in System Settings > General > Language & Region > Translation Languages |
 | Shortcuts do nothing | Another app may use the same keys. On Wayland, run `lyric-captions setup-keys` |
 | Black strip behind the words on Linux | Switch on desktop effects (compositing) |
