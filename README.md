@@ -2,7 +2,7 @@
 
 <h1 align="center">Lyric Captions</h1>
 
-<p align="center">Live lyrics for the song playing in Spotify, as one animated line over your other apps.<br>No window in the way. Free and open source, for <b>macOS</b> and <b>Linux</b>.</p>
+<p align="center">Live lyrics for the song playing in Spotify, as one animated line over your other apps.<br>No window in the way. Free and open source, for <b>macOS</b>, <b>Windows</b> and <b>Linux</b>.</p>
 
 <p align="center">
 <a href="https://github.com/Abhishek-Punhani/lyric-captions/actions/workflows/ci.yml"><img src="https://github.com/Abhishek-Punhani/lyric-captions/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
@@ -25,7 +25,7 @@
 - **English translation** in smaller letters below, made on your own computer.
 - **English letters for Hindi.** होना था shows as "hona tha".
 - **Change the song from any app** with a keyboard shortcut, or point at the lyrics to get previous, pause and next buttons.
-- **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Linux and on displays without a notch. Point at it and it turns see-through. The song title and the buttons can be switched off.
+- **Island at the top.** Small lyrics in a black island, with moving bars, the song and its time. Optional. It wraps around the notch on a Mac, and hangs from the top edge on Windows, Linux and displays without a notch. Point at it and it turns see-through. The song title and the buttons can be switched off.
 - **Your look.** Size, colours, outline, animation, position and timing. Add your own font file. Put a colour or your own picture behind the words, with a border if you like.
 - **Out of sight when paused.** The line goes away 10 seconds after you pause.
 - **Private.** No account, no Spotify login, no statistics.
@@ -38,11 +38,17 @@ The same line works on macOS and Linux:
 curl -fsSL https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.sh | sh
 ```
 
-It downloads the [latest release](https://github.com/Abhishek-Punhani/lyric-captions/releases/latest), compares its checksum, installs for your user only and starts the app. It never asks for a password. You can [read the script](install.sh) first.
+On Windows 10 or 11, open **PowerShell** and paste this instead:
+
+```powershell
+irm https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.ps1 | iex
+```
+
+It downloads the [latest release](https://github.com/Abhishek-Punhani/lyric-captions/releases/latest), compares its checksum, installs for your user only and starts the app. It never asks for a password. It needs no administrator rights. You can read the script first: [macOS and Linux](install.sh), [Windows](install.ps1).
 
 ### Then connect Chrome (once)
 
-Skip this if you use Spotify's own app on Linux.
+Skip this if you use Spotify's own app on Windows or Linux.
 
 1. Open `chrome://extensions` and switch on **Developer mode** (top right).
 2. Click **Load unpacked** and choose the `lyric-captions-extension` folder in your home folder. Leave that folder where it is.
@@ -50,14 +56,14 @@ Skip this if you use Spotify's own app on Linux.
 
 ### What works where
 
-| | macOS 14 or later | Linux |
-|---|---|---|
-| Spotify in Chrome | Yes, with the extension | Yes, with the extension |
-| Spotify's own app | No | Yes, nothing else needed |
-| Shortcuts | Yes | X11: yes. Wayland: run `lyric-captions setup-keys` once |
-| Translation | macOS 26 or later | With [Ollama](https://ollama.com) and one model |
+| | macOS 14 or later | Windows 10 or 11 | Linux |
+|---|---|---|---|
+| Spotify in Chrome | Yes, with the extension | Yes, with the extension | Yes, with the extension |
+| Spotify's own app | No | Yes, nothing else needed | Yes, nothing else needed |
+| Shortcuts | Yes | Yes | X11: yes. Wayland: run `lyric-captions setup-keys` once |
+| Translation | macOS 26 or later | With [Ollama](https://ollama.com) and one model | With Ollama and one model |
 
-Linux needs Python 3.9 or later and X11 or XWayland. If a system library is missing, the installer names it and prints the command for your distribution. More in the [Linux guide](linux/README.md).
+Linux needs Python 3.9 or later and X11 or XWayland. If a system library is missing, the installer names it and prints the command for your distribution. More in the [Linux guide](linux/README.md) and the [Windows guide](windows/README.md).
 
 ### Make it yours
 
@@ -71,6 +77,8 @@ Linux needs Python 3.9 or later and X11 or XWayland. If a system library is miss
 | Your own picture | **Background and border** > Picture | `lyric-captions background FILE` |
 | Border and round corners | **Background and border** | `lyric-captions set border 4`, `border_colour`, `corners` |
 
+**On Windows** all of this is in the settings window: click **Lyric Captions** in the Start menu, or its icon near the clock. Added fonts must be `.ttf` there.
+
 A picture is never stretched. If it is bigger than the panel, the rest is cut off: drag the frame in the settings to choose what shows. Fonts and pictures are copied into the app's own folder and stay on your computer.
 
 The island always stays black, so the background and border are for the floating line. Its bars move while music plays, but do not follow the sound. On Linux it covers the middle of a top bar, such as GNOME's clock; `lyric-captions set island_top 34` moves it below.
@@ -83,11 +91,17 @@ Run the install line again to update, then click the reload arrow on the extensi
 curl -fsSL https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.sh | sh -s uninstall
 ```
 
+On Windows:
+
+```powershell
+$env:LYRIC_CAPTIONS_UNINSTALL=1; irm https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.ps1 | iex
+```
+
 Then remove **Lyric Captions Link** in `chrome://extensions`. Your settings and your own lyrics files stay; the script says where they are.
 
 ## Shortcuts
 
-| Mac | Linux | What |
+| Mac | Windows, Linux | What |
 |---|---|---|
 | ⌃⌥N | Ctrl+Alt+N | Next song |
 | ⌃⌥B | Ctrl+Alt+B | Previous song |
@@ -95,7 +109,7 @@ Then remove **Lyric Captions Link** in `chrome://extensions`. Your settings and 
 | ⌃⌥T | Ctrl+Alt+T | Translation on or off |
 | ⌃⌥L | Ctrl+Alt+L | Lyrics on or off |
 
-You can change all of them: on a Mac in **Settings**, on Linux in the settings window.
+You can change all of them: on a Mac in **Settings**, on Windows and Linux in the settings window.
 
 ## Make it yours
 
@@ -112,13 +126,13 @@ lyric-captions set highlight "#00E5FF"
 lyric-captions settings                  # everything you can change
 ```
 
-**Your own lyrics:** a file named `Artist - Title.lrc` wins over the internet. On a Mac, use **Open My Lyrics Folder** in the menu. On Linux, use `~/.local/share/lyric-captions/lyrics`.
+**Your own lyrics:** a file named `Artist - Title.lrc` wins over the internet. On a Mac, use **Open My Lyrics Folder** in the menu. On Linux, use `~/.local/share/lyric-captions/lyrics`. On Windows, use `%LOCALAPPDATA%\lyric-captions\lyrics`.
 
 ## If something is wrong
 
 | Problem | Try |
 |---|---|
-| No lyrics at all | Reload the Spotify tab. Then look at the menu bar menu (Mac) or run `lyric-captions status` (Linux): it says what the app sees |
+| No lyrics at all | Reload the Spotify tab. Then look at the menu bar menu (Mac) or run `lyric-captions status` (Linux): it says what the app sees. On Windows, the settings window says it at the top |
 | No lyrics for one song | [LRCLIB](https://lrclib.net) may not have it. You can add it there, or use your own file |
 | Lyrics early or late | Change the timing in Settings, on the Mac and on Linux |
 | Clicking the icon on Linux shows nothing | Update to 0.3.0 or later: the icon opens the settings window |
@@ -126,6 +140,7 @@ lyric-captions settings                  # everything you can change
 | Shortcuts do nothing | Another app may use the same keys. On Wayland, run `lyric-captions setup-keys` |
 | Black strip behind the words on Linux | Switch on desktop effects (compositing) |
 | `lyric-captions: command not found` | Use `~/.local/bin/lyric-captions`, or add that folder to your `PATH` |
+| Nothing shows over a game on Windows | Use borderless full screen. Exclusive full screen hides every other window |
 | Chrome refuses the extension | A work or school computer may block it |
 
 Still stuck? [Open an issue](https://github.com/Abhishek-Punhani/lyric-captions/issues) with your system and what the status says.
@@ -137,12 +152,13 @@ flowchart LR
   P["Spotify in Chrome"] -->|song, clock, play state| E["Chrome extension"]
   E <-->|this computer only| A["Lyric Captions"]
   D["Spotify's Linux app"] <-->|MPRIS| A
+  W["Spotify's Windows app"] <-->|media controls| A
   A -->|title, artist, length| L["LRCLIB"]
   L -->|timed lyrics| A
   A --> S["One line on your screen"]
 ```
 
-1. **What is playing?** The extension reads the song name, the clock and the play button on `open.spotify.com`. Spotify's Linux app reports the same through MPRIS, the standard way Linux players do.
+1. **What is playing?** The extension reads the song name, the clock and the play button on `open.spotify.com`. Spotify's Linux app reports the same through MPRIS, the standard way Linux players do, and its Windows app through Windows' own media controls.
 2. **Find the words.** The app asks LRCLIB for timed lyrics and checks title, artist and length, so that you do not get another song's words. If there are several versions, one in English letters wins, then one in Hindi script that it can convert.
 3. **Keep time.** Spotify's page shows whole seconds only. The app watches when the number changes and works out the position in between.
 4. **Draw.** A clear window shows the line and lets clicks through. Lyrics only carry a time for each line, so the word-by-word colour is an estimate.
@@ -171,15 +187,16 @@ scripts/package.sh linux sums && Tests/linux/run.sh   # Linux tests, on a virtua
 |---|---|
 | `Sources/LyricsCore` | Finding, choosing, timing and spelling lyrics |
 | `Sources/CaptionsKit` | The Mac window, settings, translation and the link to Chrome |
-| `linux/` | The Linux app |
+| `linux/` | The Linux app. Its core also runs on Windows |
+| `windows/` | The Windows window, shortcuts and tray icon |
 | `extension/` | The Chrome extension |
 | `docs/` | The website |
 
 ### What is tested
 
-Every change runs the Mac tests, and installs and drives the Linux app on a virtual screen in Ubuntu, Debian, Fedora, Arch and openSUSE. All songs in the tests are invented.
+Every change runs the Mac tests, and installs and drives the Linux app on a virtual screen in Ubuntu, Debian, Fedora, Arch and openSUSE. The Windows app is installed and driven on GitHub's Windows Server 2022 and 2025 machines. All songs in the tests are invented.
 
-**Not tested yet:** real Linux desktops (GNOME and KDE on Wayland in particular) and real Ollama models. Reports are welcome.
+**Not tested yet:** a home PC with Windows 10 or 11 and Spotify's own app, real Linux desktops (GNOME and KDE on Wayland in particular) and real Ollama models. Reports are welcome.
 
 The Mac app is not notarized by Apple. The install line works without a warning; if you download the zip in a browser instead, macOS will ask you to approve the app in System Settings > Privacy & Security.
 

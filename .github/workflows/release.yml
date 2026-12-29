@@ -1,4 +1,4 @@
-# A tag such as v1.2.3 runs every test, builds both apps and publishes them. install.sh downloads the latest release.
+# A tag such as v1.2.3 runs every test, builds the three apps and publishes them. install.sh and install.ps1 download the latest release.
 name: Release
 on:
   push:

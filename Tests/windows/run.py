@@ -83,7 +83,8 @@ def drive():
     c = Chrome(); c.play("Mangoes", 1); check("finds the lyrics", wait(lambda: "lyrics found" in app("status")[1]), app("status"))
     check("shows them", wait(window), window()); w = window(); sw, sh = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
     if w:
-        style = user.GetWindowLongW(w[0], -20); check("on top, click-through, never takes the keyboard", style & 0x8 and style & 0x20 and style & 0x8000000 and w[1] == 0 and w[3] == sw and w[2] + w[4] <= sh, (hex(style), w))
+        style = user.GetWindowLongW(w[0], -20); check("on top, click-through, never takes the keyboard", style & 0x8 and style & 0x20 and style & 0x8000000 and w[1] == 0 and w[3] == sw, (hex(style), w))
+        r = W.RECT(); user.SystemParametersInfoW(0x30, 0, C.byref(r), 0); check("above the taskbar", w[2] + w[4] <= r.bottom, (w, r.bottom, sh))
         check("and clicks reach the window below", user.WindowFromPoint(W.POINT(sw // 2, w[2] + w[4] // 2)) != w[0])
         time.sleep(0.4); screenshot("line")
         user.SetCursorPos(sw // 2, w[2] + w[4] // 2); check("pointing at the words shows the buttons", wait(buttons)); b = buttons()
@@ -125,6 +126,15 @@ def settings(c):
     ask("/reset", "", key); check("reset takes the picture away", saved()["background_picture"] == "" and saved()["font"] == "Sans")
     code, out = app(); check("a second start opens the settings instead", code == 0 and wait(lambda: len(open(opened).read().split("--app")) >= 3), out)
 
+def listed():
+    """How many players Windows reports, asked without our code."""
+    code = r"""Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$t=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$m=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+$k=$m.MakeGenericMethod($t).Invoke($null,@($t::RequestAsync())); $null=$k.Wait(8000); 'count ' + $k.Result.GetSessions().Count"""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", code], capture_output=True, text=True, timeout=40); m = re.search(r"count (\d+)", r.stdout)
+    print("     Windows lists:", m[1] if m else r.stdout + r.stderr, flush=True); return m and m[1]
+
 def players():
     code = "import sys,importlib.machinery as m,importlib.util as u;s=u.spec_from_loader('a',m.SourceFileLoader('a',sys.argv[1]));a=u.module_from_spec(s);s.loader.exec_module(a);p=a.Spotify();p.WANT='?';p.session();l=p.get(p.manager,7);n=p.get(l,7,a.c_uint32).value;print('players:',[p.string(p.get(l,6,a.c_void_p,i),6) for i in range(n)])"
     r = subprocess.run([PY, "-c", code, MAIN], capture_output=True, text=True, timeout=20); return (r.stdout + r.stderr)[-600:]
@@ -139,7 +149,9 @@ $null=[Windows.Media.SystemMediaTransportControlsTimelineProperties,Windows.Medi
 Write-Output 'ready'; Start-Sleep 25'''
     p = subprocess.Popen(["powershell", "-NoProfile", "-Command", script], stdout=open(OUT + r"\media.log", "w"), stderr=subprocess.STDOUT)
     try:
-        ok = wait(lambda: "Mangoes" in app("status")[1], 14); check("follows a player in Windows' media controls", ok, app("status")[1] + " | " + open(OUT + r"\media.log").read()[-900:] + " | " + (("") if ok else players()))
+        ok = wait(lambda: "Mangoes" in app("status")[1], 14)
+        if not ok and listed() == "0": print("SKIP Windows itself lists no player here, so there is none to follow", flush=True); return
+        check("follows a player in Windows' media controls", ok, app("status")[1] + " | " + open(OUT + r"\media.log").read()[-900:] + " | " + (("") if ok else players()))
         if ok: check("at the right moment", wait(window, 5), window()); screenshot("media")
     finally: p.kill()
     check("and lets go when it closes", wait(lambda: "Waiting" in app("status")[1], 8), app("status"))

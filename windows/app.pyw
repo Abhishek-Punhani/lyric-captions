@@ -284,7 +284,10 @@ class Screen(core.Screen):
     def load_fonts(self): fonts.load()
     def is_see_through(self): return True
     def take_input(self, r): pass
-    def monitor(self): return 0, 0, user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+    def monitor(self):  # The main screen without the taskbar.
+        r = (C.c_int * 4)()
+        if user.SystemParametersInfoW(0x30, 0, C.byref(r), 0) and r[2] > r[0] and r[3] > r[1]: return r[0], r[1], r[2] - r[0], r[3] - r[1]
+        return 0, 0, user.GetSystemMetrics(0), user.GetSystemMetrics(1)
     def faded(self, cr, alpha): cr.on.alpha = alpha
     def draw(self, s, *a): super().draw(Scaled(s, self.scale), *a)
     def draw_island(self, s, *a): super().draw_island(Scaled(s, self.scale), *a)

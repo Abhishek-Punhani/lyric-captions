@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
   mac:
     runs-on: macos-26
     timeout-minutes: 20

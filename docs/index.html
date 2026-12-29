@@ -98,6 +98,7 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
 @media(max-width:1000px){.cards{grid-template-columns:1fr 1fr}.play{grid-template-columns:1fr}.screen{min-height:340px}.keys{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){nav{display:none}.steps{grid-template-columns:1fr}}
 @media(max-width:520px){.hero .top{padding-top:88px;gap:14px}.cards{grid-template-columns:1fr}.keys{grid-template-columns:1fr 1fr}.hero .cap,.screen .cap{--size:min(var(--want,22px),5.1vw)}.cmd code{font-size:13px}.rows figure{width:280px}}
+.os{margin:18px 0 8px;font-size:14px;opacity:.75}
 @media(max-height:700px){.hero .fine{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.rows div{animation:none}.rows{overflow-x:auto}.cap.in>*{animation:none}.cap span{transition:none}}
 </style>
@@ -113,9 +114,9 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
 <section class="hero">
   <div class="top wrap">
     <h1>Your music, captioned.</h1>
-    <p>Live lyrics for the song playing in Spotify, over whatever you are doing. Free and open source, for macOS and Linux.</p>
+    <p>Live lyrics for the song playing in Spotify, over whatever you are doing. Free and open source, for macOS, Windows and Linux.</p>
     <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.sh | sh</code><button class="btn" type="button">Copy</button></div>
-    <p class="fine">macOS 14 or later, or Linux with Python 3.9. No account, no tracking.</p>
+    <p class="fine">macOS 14 or later, or Linux with Python 3.9. <a href="#install">On Windows?</a> No account, no tracking.</p>
   </div>
   <div class="cap hl" id="hero" aria-hidden="true"></div>
 </section>
@@ -133,7 +134,7 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
 <section id="island"><div class="wrap">
   <div class="head"><span class="tag">New</span><h2>Or keep it in an island</h2><p>Small lyrics at the top of the screen, with moving bars, the song and its time.</p></div>
   <div class="isl"><figure class="shot"><img src="island.gif" width="1140" height="270" loading="lazy" alt="An island around the notch of a Mac shows moving bars, the time 1:24 of 3:35, the song name and a small line of lyrics with its English meaning"><figcaption>On a Mac it wraps around the notch.</figcaption></figure>
-  <figure class="shot"><img src="island-linux.gif" width="1140" height="270" loading="lazy" alt="The same island on Linux, hanging from the top edge of the screen"><figcaption>On Linux it hangs from the top edge. Point at it, and it turns see-through.</figcaption></figure></div>
+  <figure class="shot"><img src="island-linux.gif" width="1140" height="270" loading="lazy" alt="The same island on Linux, hanging from the top edge of the screen"><figcaption>On Windows and Linux it hangs from the top edge. Point at it, and it turns see-through.</figcaption></figure></div>
   <p class="note">The islands are drawn by the apps. The desktops are illustrations and the song is made up.</p>
 </div></section>
 
@@ -153,17 +154,20 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
 </div></section>
 
 <section id="install"><div class="wrap">
-  <div class="head"><span class="tag">Install</span><h2>One line, then play a song</h2><p>The same command works on macOS and Linux. It asks for no password and checks what it downloads.</p></div>
+  <div class="head"><span class="tag">Install</span><h2>One line, then play a song</h2><p>One command for macOS and Linux, one for Windows 10 and 11. It asks for no password and checks what it downloads.</p></div>
+  <p class="os">macOS and Linux, in a terminal</p>
   <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.sh | sh</code><button class="btn" type="button">Copy</button></div>
+  <p class="os">Windows, in PowerShell</p>
+  <div class="cmd"><code>irm https://raw.githubusercontent.com/Abhishek-Punhani/lyric-captions/main/install.ps1 | iex</code><button class="btn" type="button">Copy</button></div>
   <ol class="steps">
-    <li><b>1</b><h3>Run the command</h3><p>Paste it into a terminal. The app installs and starts by itself.</p></li>
-    <li><b>2</b><h3>Connect Chrome</h3><p>Open chrome://extensions, switch on Developer mode, click Load unpacked and choose the lyric-captions-extension folder in your home folder. On Linux with Spotify's own app, skip this step.</p></li>
+    <li><b>1</b><h3>Run the command</h3><p>Paste it into a terminal, or PowerShell on Windows. The app installs and starts by itself.</p></li>
+    <li><b>2</b><h3>Connect Chrome</h3><p>Open chrome://extensions, switch on Developer mode, click Load unpacked and choose the lyric-captions-extension folder in your home folder. On Windows or Linux with Spotify's own app, skip this step.</p></li>
     <li><b>3</b><h3>Play a song</h3><p>Reload open.spotify.com and press play. The words appear at the bottom of your screen.</p></li>
   </ol>
 </div></section>
 
 <section id="keys"><div class="wrap">
-  <div class="head"><span class="tag">Shortcuts</span><h2>Control and Option, plus one letter</h2><p>On Linux it is Ctrl and Alt. You can change every one of them.</p></div>
+  <div class="head"><span class="tag">Shortcuts</span><h2>Control and Option, plus one letter</h2><p>On Windows and Linux it is Ctrl and Alt. You can change every one of them.</p></div>
   <dl class="keys">
     <div><dt><kbd>N</kbd></dt><dd>Next song</dd></div><div><dt><kbd>B</kbd></dt><dd>Previous song</dd></div><div><dt><kbd>P</kbd></dt><dd>Play or pause</dd></div><div><dt><kbd>T</kbd></dt><dd>Translation</dd></div><div><dt><kbd>L</kbd></dt><dd>Lyrics on or off</dd></div>
   </dl>
@@ -179,15 +183,15 @@ footer{border-top:1px solid var(--line);background:rgba(11,18,32,.5);padding-blo
   <div class="faq">
     <details open><summary>Where do the lyrics come from?</summary><p>From LRCLIB, a free library of timed lyrics that people contribute to. The app sends it the song's title, artist and length, and you can switch that off. If LRCLIB does not have a song, there is nothing to show. You can add your own .lrc files.</p></details>
     <details><summary>Does it need my Spotify login?</summary><p>No. The Chrome extension runs on open.spotify.com only. It reads the song name, the clock and the play button, and presses Spotify's own buttons. It does not read your account, cookies or playlists.</p></details>
-    <details><summary>Does it work with Spotify's desktop app?</summary><p>On Linux, yes, and without the extension. On a Mac, play your music at open.spotify.com in Chrome.</p></details>
-    <details><summary>What does translation need?</summary><p>On a Mac: macOS 26, with Apple Intelligence or the language downloaded in System Settings. On Linux: Ollama with one language model. Lyrics work without either.</p></details>
+    <details><summary>Does it work with Spotify's desktop app?</summary><p>On Windows and Linux, yes, and without the extension. On a Mac, play your music at open.spotify.com in Chrome.</p></details>
+    <details><summary>What does translation need?</summary><p>On a Mac: macOS 26, with Apple Intelligence or the language downloaded in System Settings. On Windows and Linux: Ollama with one language model. Lyrics work without either.</p></details>
     <details><summary>Is this made by Spotify?</summary><p>No. It is an independent hobby project for personal use, and Spotify has not approved it. If Spotify changes its web page, the extension may need an update.</p></details>
-    <details><summary>How do I remove it?</summary><p>Run the install command again, ending in <code>sh -s uninstall</code> instead of <code>sh</code>. Then remove the extension in Chrome.</p></details>
+    <details><summary>How do I remove it?</summary><p>Run the install command again, ending in <code>sh -s uninstall</code> instead of <code>sh</code>. On Windows, the <a href="https://github.com/Abhishek-Punhani/lyric-captions/blob/main/windows/README.md">Windows guide</a> has the line. Then remove the extension in Chrome.</p></details>
   </div>
 </div></section>
 
 <section><div class="wrap"><div class="cta">
-  <h2>Put the words on your screen.</h2><p>Read the code, change it, or tell us what broke on your Linux desktop.</p>
+  <h2>Put the words on your screen.</h2><p>Read the code, change it, or tell us what broke on your computer.</p>
   <div><a class="btn pill" href="#install">Install</a><a class="btn ghost" href="https://github.com/Abhishek-Punhani/lyric-captions">View on GitHub</a><a class="btn ghost" href="https://github.com/Abhishek-Punhani/lyric-captions/issues">Report a problem</a></div>
 </div></div></section>
 </main>
