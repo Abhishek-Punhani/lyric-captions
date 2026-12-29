@@ -1,0 +1,25 @@
+name: Windows
+on:
+  push:
+    branches: [windows]
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash scripts/package.sh windows sums
+        shell: bash
+      - run: python Tests/windows/run.py
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.os }}", path: dist/windows-test/*.png, retention-days: 3 }

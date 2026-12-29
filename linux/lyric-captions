@@ -11,7 +11,8 @@ import urllib.error, urllib.parse, urllib.request
 from bisect import bisect_right
 from ctypes import byref, c_char_p, c_double, c_int, c_int64, c_long, c_uint, c_uint32, c_ulong, c_void_p
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+ME = os.path.abspath(__file__)  # windows/app.pyw uses this file too, and replaces what differs there.
 PORT = int(os.environ.get("CAPTIONS_PORT", 47823))
 ORIGIN = "chrome-extension://ppdddeadfpmgjnomdgeblgpmemjjlink"
 HOME = os.path.expanduser("~")
@@ -879,7 +880,7 @@ class App:
         self.track, self.clock, self.position_at, self.lines, self.status = None, TickClock(), None, [], "Waiting for a player"
         self.finder, self.translator, self.search_id, self.retry_at = Lyrics(), Translator(), 0, None
         self.times, self.words, self.from_chrome, self.version = [], [], False, 0
-        self.commands, self.page, self.looked_at = [], None, -9.0
+        self.commands, self.page, self.looked_at, self.running = [], None, -9.0, [True]
         self.control = self.open_control()
         try: self.chrome = ChromeLink(self.on_chrome)
         except OSError: self.chrome = None; print(f"Port {PORT} is in use, so the Chrome extension cannot connect.", file=sys.stderr)
@@ -892,18 +893,16 @@ class App:
         if tell("status"): sys.exit("Lyric Captions is already running.")
         try: os.unlink(CONTROL)
         except OSError: pass
-        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        old = os.umask(0o177)
-        try: c.bind(CONTROL)
-        finally: os.umask(old)
-        c.listen(4)
+        c, secret = control_listen()
         def serve():
             while True:
                 k, _ = c.accept()
                 try:
-                    k.settimeout(1); m, answer = k.recv(64).decode("ascii", "ignore"), None
+                    k.settimeout(1); m, answer = k.recv(200).decode("ascii", "ignore"), None
+                    if not m.startswith(secret): continue
+                    m = m[len(secret):]
                     if m in COMMANDS: self.commands.append(m)
-                    if m == "quit": os.kill(os.getpid(), signal.SIGTERM)
+                    if m == "quit": self.running.clear()
                     if m == "open":
                         self.page = self.page or SettingsPage(self); answer = self.page.link()
                     k.sendall((answer or self.report()).encode())
@@ -978,7 +977,7 @@ class App:
         self.warn(screen.grab(self.s.keys))
         shown, began, self.next_look, next_settings, sang, seen = None, 0, 0, 0, 0, self.s.v
         paused_at = -1e9  # A song that was already paused shows nothing. Only a pause that we saw starts the 10 seconds.
-        running = [True]
+        running = self.running
         for sig in (signal.SIGTERM, signal.SIGINT): signal.signal(sig, lambda *_: running.clear())
         while running:
             now = time.monotonic()
@@ -1127,9 +1126,9 @@ class SettingsPage:
             body = h.rfile.read(size).decode()
             if path == "/press":
                 if body in COMMANDS: a.commands.append(body)
-            elif path == "/quit": reply(200, ""); os.kill(os.getpid(), signal.SIGTERM); return
+            elif path == "/quit": reply(200, ""); a.running.clear(); return
             elif path == "/setup-keys":
-                done = subprocess.run([sys.executable, os.path.abspath(__file__), "setup-keys"], capture_output=True, text=True, timeout=20)
+                done = subprocess.run([sys.executable, ME, "setup-keys"], capture_output=True, text=True, timeout=20)
                 return reply(200, (done.stderr + done.stdout).strip())
             elif path == "/reset":
                 keep = ("keys", "online", "translate", "translation_model", "english_letters", "show")
@@ -1151,7 +1150,7 @@ def open_settings():
     link = tell("open")
     if link is None:
         os.makedirs(CACHE, mode=0o700, exist_ok=True); log = os.path.join(CACHE, "app.log")
-        with open(log, "wb") as f: p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run"], stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+        with open(log, "wb") as f: p = subprocess.Popen([sys.executable, ME, "run"], stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
         for _ in range(60):
             time.sleep(0.2); link = tell("open")
             if link or p.poll() is not None: break
@@ -1160,8 +1159,8 @@ def open_settings():
             complain("Lyric Captions could not start.\n" + why)
     if not link.startswith("http"): complain("An older Lyric Captions is still running. Run: lyric-captions quit")
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "start_new_session": True}
-    for b in BROWSERS:  # These can show a page as a window of its own.
-        if shutil.which(b): subprocess.Popen([b, "--app=" + link, "--window-size=680,860"], **quiet); return
+    for b in filter(shutil.which, BROWSERS):  # These can show a page as a window of its own.
+        subprocess.Popen([b, "--app=" + link, "--window-size=680,860"], **quiet); return
     if shutil.which("xdg-open"): subprocess.Popen(["xdg-open", link], **quiet); return
     print("Open this in your browser within a minute: " + link)
 
@@ -1300,10 +1299,25 @@ async function look(){if(document.hidden)return;try{const s=await(await ask("/st
 
 # ---------------------------------------------------------------- commands
 
+def control_listen():
+    """The private socket, and what every message on it must start with."""
+    c, old = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), os.umask(0o177)
+    try: c.bind(CONTROL)
+    finally: os.umask(old)
+    c.listen(4)
+    return c, ""
+
+def control_connect():
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(2)
+    try: c.connect(CONTROL)
+    except OSError: c.close(); raise
+    return c, ""
+
 def tell(message):
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
-            c.settimeout(2); c.connect(CONTROL); c.sendall(message.encode()); return c.recv(4096).decode() or "ok"
+        c, secret = control_connect()
+        with c:
+            c.sendall((secret + message).encode()); return c.recv(4096).decode() or "ok"
     except OSError: return None
 
 KEYS_SCHEMA, KEYS_BASE = "org.gnome.settings-daemon.plugins.media-keys", "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/"
